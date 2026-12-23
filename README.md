@@ -4,9 +4,8 @@
 <img src="./frontend/assets/banner.svg" width="100%" alt="SecureSight Banner"/>
 
 <p>
-  <img src="https://img.shields.io/badge/Status-Production%20Ready-00d4ff?style=for-the-badge&logo=checkmarx&logoColor=white"/>
-  <img src="https://img.shields.io/badge/GPU-NVIDIA%20CUDA%2012.2-76b900?style=for-the-badge&logo=nvidia&logoColor=white"/>
-  <img src="https://img.shields.io/badge/EfficientNet--B4-AUC%2099.53%25-ff006e?style=for-the-badge&logo=pytorch&logoColor=white"/>
+  <img src="https://img.shields.io/badge/Status-Beta-f59e0b?style=for-the-badge"/>
+  <img src="https://img.shields.io/badge/GPU-NVIDIA%20CUDA-76b900?style=for-the-badge&logo=nvidia&logoColor=white"/>
   <img src="https://img.shields.io/badge/Pipelines-11%20Active-f59e0b?style=for-the-badge&logo=apachespark&logoColor=white"/>
 </p>
 <p>
@@ -17,15 +16,15 @@
   <img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge"/>
 </p>
 <p>
-  <img src="https://img.shields.io/badge/ISO%2027037-Compliant-0072b1?style=for-the-badge"/>
-  <img src="https://img.shields.io/badge/ISO%2027041-Compliant-0072b1?style=for-the-badge"/>
   <img src="https://img.shields.io/badge/Chain%20of%20Custody-SHA--256%20%2B%20SHA--512-8b5cf6?style=for-the-badge"/>
 </p>
 
 <br/>
 
-> **Forensic-grade deepfake detection** built for cyber labs, law enforcement, and digital investigators.
-> 11 AI + forensic pipelines · Custom-trained EfficientNet-B4 (AUC 99.53%) · GPU-accelerated · Court-ready PDF reports · ISO 27037 chain of custody
+> **Deepfake detection** for cyber labs and digital investigators.
+> 11 AI + forensic pipelines · GPU-accelerated · PDF reports · Chain of custody
+>
+> **Beta: do not rely on a result alone.** On 376 images it had never seen, it caught 37% of the fakes (3% of face swaps) and called 3% of real photos fake. See the [roadmap](ROADMAP.md).
 
 <br/>
 
@@ -37,13 +36,13 @@
 
 ## 🎯 What is SecureSight?
 
-SecureSight is a **production-deployed forensic platform** that analyzes images and videos to detect deepfakes, AI-generated content, and digital manipulation. Built for **forensic admissibility** — every analysis produces a cryptographically-verified evidence trail.
+SecureSight is a **forensic analysis platform** that analyzes images and videos to detect deepfakes, AI-generated content, and digital manipulation. Every analysis records file hashes and a chain of custody log. It has not been certified against ISO 27037 or any other standard.
 
 ```
-Upload Image/Video  →  11 Parallel Pipelines  →  Ensemble Verdict  →  Court-Ready PDF
+Upload Image/Video  →  11 Parallel Pipelines  →  Ensemble Verdict  →  PDF Report
        ↓                      ↓                         ↓                    ↓
-  SHA-256/512 hash      GPU-accelerated            86.79% FAKE           ISO 27037
-  Chain of custody    EfficientNet + ELA +         CONFIRMED FAKE        ReportLab PDF
+  SHA-256/512 hash      GPU-accelerated            0-100 score            Custody log
+  Chain of custody    EfficientNet + ELA +         + verdict             ReportLab PDF
   Evidence ID         GradCAM + Copy-Move          in < 20 seconds       + Heatmaps
 ```
 
@@ -98,7 +97,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 │  │  ┌─────────────────┐         ┌─────────────────────────────┐    │    │
 │  │  │  FACE MODELS     │         │  FULL-IMAGE MODELS           │    │    │
 │  │  │  EfficientNet-B4 │         │  AI Ensemble (3×HuggingFace) │    │    │
-│  │  │  AUC 99.53% ✅   │         │  ELA · Copy-Move · JPEG Ghost│    │    │
+│  │  │  Minor weight    │         │  ELA · Copy-Move · JPEG Ghost│    │    │
 │  │  │  XceptionNet     │         │  EXIF · Noise · Shadow/Light │    │    │
 │  │  │  Eye Reflection  │         └──────────────┬──────────────┘    │    │
 │  │  │  Frequency/FFT   │                        │                   │    │
@@ -110,7 +109,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 │  │           Weighted average led by the main AI model              │    │
 │  │           5-tier verdict: AUTHENTIC → CONFIRMED_FAKE             │    │
 │  │                             ↓                                    │    │
-│  │           GradCAM + ELA overlay + ISO 27037 PDF report           │    │
+│  │           GradCAM + ELA overlay + PDF report                     │    │
 │  └──────────────────────────────────────────────────────────────────┘    │
 │                                                                           │
 │  PostgreSQL (18+ indexes) · Redis (queue) · MinIO S3 · NVIDIA CUDA      │
@@ -125,7 +124,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 
 | # | Pipeline | Model | AUC | Weight |
 |---|----------|-------|-----|--------|
-| 1 | **EfficientNet-B4** | Custom CNN fine-tuned on 42,930 images | ✅ 99.53% | 0.25 |
+| 1 | **EfficientNet-B4** | Custom CNN fine-tuned on 42,930 images | 99.53% on its own validation split, 57% on new images | 0.25 |
 | 2 | **AI Ensemble** | haywoodsloan sets the score; umm-maybe and Ateeqq are shown as supporting votes | — | 3.00 |
 | 3 | **XceptionNet** | Depthwise Separable CNN (8-Block Middle Flow) | Random init | 0.12 |
 
@@ -232,6 +231,7 @@ final = 0.60 × max_face_score + 0.40 × avg_all_faces_score
 | `POST` | `/auth/login` | Get JWT token | `10/min` |
 | `POST` | `/auth/register` | Create account | `5/min` |
 | `GET` | `/health` | Health + GPU status | |
+| `GET` | `/ready` | 503 if the database or queue is down | |
 | `POST` | `/analyze` | Upload + analyze media | `20/hour` |
 | `GET` | `/results/{id}/progress` | Real-time analysis progress | |
 | `GET` | `/results/{id}` | Get analysis result | |
@@ -246,13 +246,16 @@ final = 0.60 × max_face_score + 0.40 × avg_all_faces_score
 ```bash
 # 1. Clone and configure
 git clone https://github.com/Sharingan001/SecureSight.git && cd SecureSight
-cp .env.example .env   # Edit JWT_SECRET at minimum
+cp .env.example .env   # Set JWT_SECRET, both passwords, and the same password in DATABASE_URL
 
-# 2. Build and launch all 5 services
+# 2. Build and launch. The database is created or upgraded automatically.
 docker compose up -d --build
+#    No NVIDIA GPU? Use this instead:
+#    docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
 
-# 3. Verify (GPU should be detected)
-curl http://localhost:8000/api/v1/health
+# 3. Verify: database and queue should both say "ok"
+curl http://localhost:8000/api/v1/ready
+curl http://localhost:8000/api/v1/health   # shows the GPU
 
 # 4. Access
 # Dashboard : http://localhost:8000
@@ -264,9 +267,18 @@ curl http://localhost:8000/api/v1/health
 |-----------|------|---------|
 | `securesight-api` | `8000` | FastAPI + Frontend + Static files |
 | `securesight-worker` | — | Celery GPU inference worker |
+| `securesight-beat` | — | Starts the hourly cleanup of local copies |
+| `securesight-migrate` | — | Upgrades the database, then exits |
 | `securesight-db` | `5432` | PostgreSQL 16 |
 | `securesight-redis` | `6379` | Redis 7 task broker |
-| `securesight-minio` | `9000/9001` | MinIO S3 evidence storage |
+| `securesight-minio` | `9000/9001` | MinIO S3 evidence storage ([pgsty fork](https://github.com/pgsty/minio); the original images were withdrawn) |
+
+The first analysis downloads about 1 GB of AI models and is slow. They are kept in the `models` volume.
+
+GPU mode uses CUDA 13, which needs NVIDIA driver 580 or newer on the host.
+
+Containers run as an unprivileged user. If you ran an older version, hand it the existing folders once:
+`docker compose run --rm --user root --no-deps api chown -R app /tmp/securesight`
 
 ---
 

@@ -1,23 +1,41 @@
-version: "3.9"
+x-app: &app
+  build: .
+  image: securesight
+  env_file: .env
 
 services:
-  # ── FastAPI Backend (GPU) ─────────────────────────────────
-  api:
-    build: .
-    container_name: securesight-api
-    ports:
-      - "8000:8000"
-    env_file: .env
+  # ── Database upgrade: runs once, then the app starts ──────
+  migrate:
+    <<: *app
+    container_name: securesight-migrate
+    working_dir: /app
+    command: alembic upgrade head
     depends_on:
       postgres:
         condition: service_healthy
+
+  # ── FastAPI Backend (GPU) ─────────────────────────────────
+  api:
+    <<: *app
+    container_name: securesight-api
+    ports:
+      - "8000:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       minio:
-        condition: service_started
+        condition: service_healthy
     volumes:
       - uploads:/tmp/securesight/uploads
       - outputs:/tmp/securesight/outputs
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/ready', timeout=10)"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 60s
     deploy:
       resources:
         reservations:
@@ -29,18 +47,20 @@ services:
 
   # ── Celery Worker (GPU) ──────────────────────────────────
   worker:
-    build: .
+    <<: *app
     container_name: securesight-worker
     command: celery -A app.tasks.celery_app:celery_app worker --loglevel=info --concurrency=2
-    env_file: .env
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       redis:
+        condition: service_healthy
+      minio:
         condition: service_healthy
     volumes:
       - uploads:/tmp/securesight/uploads
       - outputs:/tmp/securesight/outputs
+      - models:/models  # downloaded AI models, about 1 GB
     deploy:
       resources:
         reservations:
@@ -48,6 +68,16 @@ services:
             - driver: nvidia
               count: all
               capabilities: [gpu]
+    restart: unless-stopped
+
+  # ── Scheduler: queues the hourly cleanup. Run only one ────
+  beat:
+    <<: *app
+    container_name: securesight-beat
+    command: celery -A app.tasks.celery_app:celery_app beat --loglevel=info --schedule=/tmp/celerybeat-schedule
+    depends_on:
+      redis:
+        condition: service_healthy
     restart: unless-stopped
 
   # ── PostgreSQL ───────────────────────────────────────────
@@ -73,6 +103,9 @@ services:
   redis:
     image: redis:7-alpine
     container_name: securesight-redis
+    command: redis-server --appendonly yes  # queued analyses survive a restart
+    volumes:
+      - redisdata:/data
     ports:
       - "127.0.0.1:6379:6379"  # no password: never expose beyond this machine
     healthcheck:
@@ -84,7 +117,8 @@ services:
 
   # ── MinIO (S3-compatible storage) ────────────────────────
   minio:
-    image: minio/minio:latest
+    # Maintained fork: the original minio/minio images are no longer published
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z@sha256:b6bfe7239bfc83fb90d31612d9704d86039dd714f7904b3f1ad68f211e602372
     container_name: securesight-minio
     command: server /data --console-address ":9001"
     environment:
@@ -104,6 +138,8 @@ services:
 
 volumes:
   pgdata:
+  redisdata:
+  models:
   miniodata:
   uploads:
   outputs:

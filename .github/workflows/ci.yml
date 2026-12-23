@@ -1,0 +1,66 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: ci
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: Install (CPU build of torch)
+        run: |
+          pip install $(grep -E '^torch(vision)?==' backend/requirements.txt) --index-url https://download.pytorch.org/whl/cpu
+          pip install -r backend/requirements.txt
+          pip install --no-deps facenet-pytorch==2.6.0
+      - name: Tests
+        run: python -m pytest tests -q
+        working-directory: backend
+      - name: Migrations build the same database the code expects
+        run: |
+          export JWT_SECRET=$(openssl rand -hex 32)
+          alembic upgrade head
+          alembic check
+        env:
+          DATABASE_URL: postgresql+asyncpg://postgres:ci@localhost:5432/postgres
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      COMPOSE_FILE: docker-compose.yml:docker-compose.cpu.yml
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start everything, as the README says
+        run: |
+          cp .env.example .env
+          sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
+          docker compose up -d --build
+      - name: Database and queue are ready
+        run: curl --fail --silent --show-error --retry 30 --retry-delay 4 --retry-all-errors http://localhost:8000/api/v1/ready
+      - name: Storage and worker answer, and the worker can write
+        run: |
+          docker compose exec -T api python -c "from app.storage import ensure_bucket; ensure_bucket()"
+          docker compose exec -T worker sh -c 'touch /models/x /tmp/securesight/uploads/x /tmp/securesight/outputs/x'
+          docker compose exec -T worker celery -A app.tasks.celery_app:celery_app inspect ping --timeout 30
+      - name: Logs
+        if: failure()
+        run: docker compose ps -a; docker compose logs --tail 80

@@ -87,9 +87,9 @@ async def audit_logging_middleware(request: Request, call_next) -> Response:
     response: Response = await call_next(request)
     elapsed_ms = int((time.perf_counter() - start) * 1000)
 
-    # Only audit API routes (skip static files)
+    # Only audit API routes (skip static files and the health checks, which run every 30 s)
     path = request.url.path
-    if path.startswith("/api/"):
+    if path.startswith("/api/") and path not in ("/api/v1/health", "/api/v1/ready"):
         # Extract user info from auth header if present (best-effort, non-blocking)
         user_email = ""
         user_id = None

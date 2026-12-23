@@ -54,7 +54,7 @@ ROLE_HIERARCHY: dict[str, int] = {
 async def get_current_user(
     token: Optional[str] = Depends(oauth2_scheme),
     api_key: Optional[str] = Depends(api_key_header),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
 ) -> User:
     """Extract and validate the authenticated user from JWT or API key.
 

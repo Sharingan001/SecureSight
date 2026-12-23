@@ -1,0 +1,7 @@
+# For machines without an NVIDIA GPU:
+#   docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
+services:
+  api:
+    deploy: !reset {}
+  worker:
+    deploy: !reset {}

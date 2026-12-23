@@ -1,0 +1,9 @@
+.git
+.github
+.env
+**/__pycache__
+**/.pytest_cache
+backend/tests
+backend/test_report_output.pdf
+training
+image.jpg

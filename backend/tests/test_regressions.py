@@ -7,12 +7,14 @@ import subprocess
 import sys
 import types
 import uuid
+from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
+from app.config import settings
 from app.pipeline import ensemble, preprocessor
 from app.pipeline.preprocessor import FaceCrop, PreprocessResult
 from app.tasks import analysis as tasks
@@ -300,3 +302,134 @@ def test_examiner_cannot_write_to_someone_elses_case(client):
     assert client.post(evidence, json={"analysis_id": other_analysis}).status_code == 403
     assert client.post(evidence, json={"analysis_id": own_analysis}).status_code == 201
     assert client.post(notes, json={"content": "x"}).status_code == 201
+
+
+# ── Storage, cleanup and readiness ─────────────────────────────────────
+
+class FakeMinio:
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+
+    def bucket_exists(self, bucket):
+        return True
+
+    def list_objects(self, bucket, prefix, recursive):
+        return [types.SimpleNamespace(object_name=n, size=len(d)) for n, d in self.objects.items() if n.startswith(prefix)]
+
+    def fget_object(self, bucket, name, path):
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_bytes(self.objects[name])
+
+    def remove_object(self, bucket, name):
+        del self.objects[name]
+
+
+@pytest.fixture
+def minio(monkeypatch):
+    fake = FakeMinio()
+    monkeypatch.setattr("app.storage._get_client", lambda: fake)
+    return fake
+
+
+def _old_folder(root, files: dict[str, bytes]) -> Path:
+    folder = root / uuid.uuid4().hex
+    folder.mkdir(parents=True)
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    os.utime(folder, (0, 0))
+    return folder
+
+
+def test_cleanup_never_deletes_the_only_copy(client, minio):
+    from app.tasks.maintenance import cleanup_local_files
+    video = _old_folder(settings.UPLOAD_DIR, {"clip.mp4": b"video", "clip.wav": b"extracted"})
+    minio.objects[f"evidence/{video.name}/original/clip.mp4"] = b"video"
+    results = _old_folder(settings.OUTPUT_DIR, {"report.pdf": b"pdf", "ela_overlay_1.png": b"png"})
+    minio.objects |= {f"reports/{results.name}/report.pdf": b"pdf", f"heatmaps/{results.name}/ela_ela_overlay_1.png": b"png"}
+    never_stored = _old_folder(settings.UPLOAD_DIR, {"only.jpg": b"evidence"})
+    half_stored = _old_folder(settings.OUTPUT_DIR, {"report.pdf": b"new report"})
+    minio.objects[f"reports/{half_stored.name}/report.pdf"] = b"old"
+
+    assert cleanup_local_files()["errors"] == 0
+    assert [p.exists() for p in (video, results, never_stored, half_stored)] == [False, False, True, True]
+
+
+def test_cleanup_deletes_nothing_when_storage_is_down(client, monkeypatch):
+    from app.tasks.maintenance import cleanup_local_files
+    folder = _old_folder(settings.UPLOAD_DIR, {"a.jpg": b"x"})
+    monkeypatch.setattr("app.storage._get_client", lambda: (_ for _ in ()).throw(ConnectionError()))
+    with pytest.raises(ConnectionError):
+        cleanup_local_files()
+    assert folder.exists()
+
+
+def test_files_come_back_from_storage_after_cleanup(client, minio):
+    from app.db.models import Analysis, Heatmap
+    uid = _upload(client).json()["analysis_id"]
+    with tasks.SyncSession() as db:
+        row = db.query(Analysis).filter_by(uid=uid).one()
+        original, evidence_id = Path(row.storage_path), row.evidence_id
+        row.report_path = str(settings.OUTPUT_DIR / uid / "report.pdf")
+        db.add(Heatmap(analysis_id=row.id, heatmap_type="ela", storage_path=str(settings.OUTPUT_DIR / uid / "ela_overlay_1.png")))
+        db.commit()
+    data = original.read_bytes()
+    original.unlink()
+    assert client.get(f"/api/v1/results/{uid}/report").status_code == 404  # gone everywhere: a clean error
+
+    minio.objects |= {f"evidence/{evidence_id}/original/{original.name}": data,
+                      f"reports/{uid}/report.pdf": b"pdf", f"heatmaps/{uid}/ela_ela_overlay_1.png": b"png"}
+    assert client.get(f"/api/v1/results/{uid}/report").content == b"pdf"
+    assert client.get(f"/api/v1/results/{uid}/heatmap?type=ela").content == b"png"
+    assert client.get(f"/api/v1/results/{uid}/original").content == data
+
+
+def test_deleting_an_analysis_removes_its_local_files(client, minio):
+    from app.db.models import Analysis
+    uid = _upload(client).json()["analysis_id"]
+    with tasks.SyncSession() as db:
+        row = db.query(Analysis).filter_by(uid=uid).one()
+        original, evidence_id = Path(row.storage_path), row.evidence_id
+    output = settings.OUTPUT_DIR / uid
+    output.mkdir(parents=True)
+    assert client.delete(f"/api/v1/results/{uid}").status_code == 200
+    tasks.delete_analysis_files_task.run(uid, evidence_id)
+    assert not original.exists() and not output.exists()
+
+
+def test_upload_can_be_retried_after_the_queue_was_down(client, monkeypatch):
+    png = cv2.imencode(".png", np.random.randint(0, 255, (16, 16, 3), np.uint8))[1].tobytes()
+
+    def down(*args):
+        raise ConnectionError
+    monkeypatch.setattr(tasks.run_analysis_task, "delay", down)
+    assert _upload(client, png).status_code == 503
+    monkeypatch.setattr(tasks.run_analysis_task, "delay", lambda *a: None)
+    again = _upload(client, png).json()
+    assert again["status"] == "processing" and not again["cached"]
+
+
+def test_ready_reports_a_dead_queue(client, monkeypatch):
+    monkeypatch.setattr("app.api.routes._ping_redis", lambda: None)
+    assert client.get("/api/v1/ready").json() == {"database": "ok", "queue": "ok"}
+    monkeypatch.setattr("app.api.routes._ping_redis", lambda: 1 / 0)
+    r = client.get("/api/v1/ready")
+    assert r.status_code == 503 and r.json() == {"database": "ok", "queue": "unavailable"}
+
+
+def test_failed_save_is_not_reported_as_success(client, monkeypatch):
+    from app.database import AsyncSession
+
+    async def disk_full(self):
+        raise OSError("disk full")
+    monkeypatch.setattr(AsyncSession, "commit", disk_full)
+    browser = TestClient(client.app, raise_server_exceptions=False, headers=client.headers)
+    assert browser.post("/api/v1/cases", json={"name": "Case"}).status_code == 500
+
+
+def test_audit_log_is_written_for_requests_that_save(client):
+    from app.db.models import AuditLog
+    with tasks.SyncSession() as db:
+        before = db.query(AuditLog).filter_by(endpoint="/api/v1/cases", method="POST").count()
+        client.post("/api/v1/cases", json={"name": "Case"})
+        db.rollback()
+        assert db.query(AuditLog).filter_by(endpoint="/api/v1/cases", method="POST").count() == before + 1

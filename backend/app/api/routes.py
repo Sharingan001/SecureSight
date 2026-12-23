@@ -1,7 +1,7 @@
 """Core Analysis API — /analyze, /results, /history, /health endpoints.
 
 All analysis routes require authentication via JWT or API key.
-The /health endpoint is public.
+The /health and /ready endpoints are public.
 """
 
 from __future__ import annotations
@@ -14,12 +14,13 @@ import aiofiles
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, Query
 from fastapi.responses import FileResponse
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.database import get_db
+from app.database import engine, get_db
 from app.db import crud
 from app.db.models import User
 from app.deps import require_min_role, limiter
@@ -29,6 +30,7 @@ from app.schemas import (
     PipelineScore, AnalysisStatus, MediaType,
 )
 from app.security import compute_file_hash, sanitize_filename
+from app.storage import evidence_object, heatmap_object, report_object, restore_if_missing
 
 logger = logging.getLogger(__name__)
 
@@ -124,6 +126,31 @@ async def health():
     )
 
 
+def _ping_redis() -> None:
+    import redis
+    redis.from_url(settings.REDIS_URL, socket_connect_timeout=2, socket_timeout=2).ping()
+
+
+async def _ping_db() -> None:
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+
+
+@router.get("/ready")
+async def ready(response: Response):
+    """503 unless the database and the queue answer. For container health checks and uptime monitors."""
+    checks = {}
+    for name, check in (("database", _ping_db()), ("queue", asyncio.to_thread(_ping_redis))):
+        try:
+            await asyncio.wait_for(check, timeout=5)
+            checks[name] = "ok"
+        except Exception as e:
+            logger.error(f"Readiness: {name} unavailable: {e}")
+            checks[name] = "unavailable"
+            response.status_code = 503
+    return checks
+
+
 # ── Response builder (shared by analyze + get_results) ────────────────
 
 def _build_analysis_response(
@@ -173,7 +200,7 @@ def _build_analysis_response(
 async def analyze(
     request: Request,
     file: UploadFile = File(...),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("examiner")),
 ):
     """Upload media file and run full analysis pipeline."""
@@ -318,7 +345,18 @@ async def analyze(
     # ── Run the full pipeline ─────────────────────────────────────────
     # Dispatch to Celery to prevent blocking the event loop
     from app.tasks.analysis import run_analysis_task
-    run_analysis_task.delay(analysis.id, file_path, media_type)
+    try:
+        await asyncio.to_thread(run_analysis_task.delay, analysis.id, file_path, media_type)
+    except Exception:
+        # Without this the file would show "processing" forever and could never be uploaded again
+        logger.exception(f"Could not queue analysis {analysis.uid}")
+        analysis.status = "failed"
+        await crud.add_custody_log(
+            db, analysis.id, action="analysis_failed", actor="system",
+            details="The analysis queue was unavailable", file_hash=sha256,
+        )
+        await db.commit()
+        raise HTTPException(503, "The analysis queue is unavailable. Please upload the file again in a few minutes.")
 
     # Build response (Processing)
     return AnalysisResponse(
@@ -337,7 +375,7 @@ async def analyze(
 @router.get("/results/{analysis_id}", response_model=AnalysisResponse)
 async def get_results(
     analysis_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     analysis = await crud.get_analysis_by_uid(db, analysis_id)
@@ -357,7 +395,7 @@ async def get_results(
 @router.get("/results/{analysis_id}/report")
 async def download_report(
     analysis_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     analysis = await crud.get_analysis_by_uid(db, analysis_id)
@@ -367,7 +405,7 @@ async def download_report(
     if analysis.user_id != current_user.id and current_user.role not in ("admin", "reviewer"):
         raise HTTPException(403, "Access denied")
 
-    if not os.path.exists(analysis.report_path):
+    if not await asyncio.to_thread(restore_if_missing, analysis.report_path, report_object(analysis.uid)):
         raise HTTPException(404, "Report file missing")
     return FileResponse(analysis.report_path, media_type="application/pdf",
                         filename=f"SecureSight_Report_{analysis_id}.pdf")
@@ -378,7 +416,7 @@ async def download_report(
 @router.get("/results/{analysis_id}/progress")
 async def get_analysis_progress(
     analysis_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     """Real-time pipeline progress for an in-flight analysis.
@@ -489,7 +527,7 @@ async def get_analysis_progress(
 async def get_heatmap(
     analysis_id: str,
     type: str = "gradcam_efficientnet",
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     analysis = await crud.get_analysis_by_uid(db, analysis_id)
@@ -501,7 +539,9 @@ async def get_heatmap(
 
     heatmaps = await crud.get_heatmaps(db, analysis.id)
     match = [h for h in heatmaps if h.heatmap_type == type]
-    if not match or not os.path.exists(match[0].storage_path):
+    if not match or not await asyncio.to_thread(
+        restore_if_missing, match[0].storage_path, heatmap_object(analysis.uid, match[0].storage_path, type)
+    ):
         raise HTTPException(404, f"Heatmap '{type}' not found")
 
     return FileResponse(match[0].storage_path, media_type="image/png")
@@ -510,7 +550,7 @@ async def get_heatmap(
 @router.get("/results/{analysis_id}/original")
 async def get_original_file(
     analysis_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     """Serve the original uploaded evidence file for the forensic viewer."""
@@ -521,7 +561,9 @@ async def get_original_file(
     if analysis.user_id != current_user.id and current_user.role not in ("admin", "reviewer"):
         raise HTTPException(403, "Access denied")
 
-    if not analysis.storage_path or not os.path.exists(analysis.storage_path):
+    if not analysis.storage_path or not await asyncio.to_thread(
+        restore_if_missing, analysis.storage_path, evidence_object(analysis.evidence_id, analysis.storage_path)
+    ):
         raise HTTPException(404, "Original file not found on disk")
 
     # Determine media type from mime_type stored on record
@@ -539,7 +581,7 @@ async def get_history(
     request: Request,
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     total, items = await crud.get_user_analyses(db, user_id=current_user.id, page=page, per_page=per_page)
@@ -561,7 +603,7 @@ async def get_history(
 @router.get("/results/{analysis_id}/custody")
 async def get_custody_log(
     analysis_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     # The custody log must stay readable after the analysis is deleted
@@ -583,7 +625,7 @@ async def get_custody_log(
 async def delete_analysis_endpoint(
     analysis_id: str,
     request: Request,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("examiner")),
 ):
     """Hide an analysis and queue removal of its MinIO files. The record and custody log are kept."""
@@ -617,7 +659,7 @@ async def delete_analysis_endpoint(
 @limiter.limit("30/minute")  # Heavy aggregation — protect DB
 async def get_admin_stats(
     request: Request,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("admin")),
 ):
     """System-wide statistics for the admin dashboard.

@@ -20,28 +20,28 @@ depends_on: Union[str, Sequence[str], None] = None
 
 def upgrade() -> None:
     # analyses: supports /history pagination and status checks
-    op.create_index("ix_analyses_user_id",    "analyses", ["user_id"])
-    op.create_index("ix_analyses_status",     "analyses", ["status"])
-    op.create_index("ix_analyses_created_at", "analyses", ["created_at"])
-    op.create_index("ix_analyses_verdict",    "analyses", ["verdict"])
+    op.create_index("ix_analyses_user_id",    "analyses", ["user_id"], if_not_exists=True)
+    op.create_index("ix_analyses_status",     "analyses", ["status"], if_not_exists=True)
+    op.create_index("ix_analyses_created_at", "analyses", ["created_at"], if_not_exists=True)
+    op.create_index("ix_analyses_verdict",    "analyses", ["verdict"], if_not_exists=True)
 
     # pipeline_results: fetched on every /results/{id} call
-    op.create_index("ix_pipeline_results_analysis_id", "pipeline_results", ["analysis_id"])
+    op.create_index("ix_pipeline_results_analysis_id", "pipeline_results", ["analysis_id"], if_not_exists=True)
 
     # custody_logs: fetched and ordered on every /results/{id}/custody call
-    op.create_index("ix_custody_logs_analysis_id", "custody_logs", ["analysis_id"])
-    op.create_index("ix_custody_logs_timestamp",   "custody_logs", ["timestamp"])
+    op.create_index("ix_custody_logs_analysis_id", "custody_logs", ["analysis_id"], if_not_exists=True)
+    op.create_index("ix_custody_logs_timestamp",   "custody_logs", ["timestamp"], if_not_exists=True)
 
     # heatmaps: fetched on every /results/{id} call
-    op.create_index("ix_heatmaps_analysis_id", "heatmaps", ["analysis_id"])
+    op.create_index("ix_heatmaps_analysis_id", "heatmaps", ["analysis_id"], if_not_exists=True)
 
     # audit_logs: time-range queries for audit reporting
-    op.create_index("ix_audit_logs_timestamp",  "audit_logs", ["timestamp"])
-    op.create_index("ix_audit_logs_user_email", "audit_logs", ["user_email"])
+    op.create_index("ix_audit_logs_timestamp",  "audit_logs", ["timestamp"], if_not_exists=True)
+    op.create_index("ix_audit_logs_user_email", "audit_logs", ["user_email"], if_not_exists=True)
 
     # cases: list queries filtered by creator
-    op.create_index("ix_cases_created_by", "cases", ["created_by"])
-    op.create_index("ix_cases_status",     "cases", ["status"])
+    op.create_index("ix_cases_created_by", "cases", ["created_by"], if_not_exists=True)
+    op.create_index("ix_cases_status",     "cases", ["status"], if_not_exists=True)
 
 
 def downgrade() -> None:

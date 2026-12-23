@@ -1,33 +1,30 @@
-FROM nvidia/cuda:12.2.2-runtime-ubuntu22.04
+# The torch package brings its own CUDA libraries, so no CUDA base image is needed
+FROM python:3.12-slim-bookworm
 
-ENV DEBIAN_FRONTEND=noninteractive
-ENV PYTHONDONTWRITEBYTECODE=1
-ENV PYTHONUNBUFFERED=1
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 \
+    HF_HOME=/models/huggingface TORCH_HOME=/models/torch
 
-# System deps + Python 3.12
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    software-properties-common curl \
-    && add-apt-repository ppa:deadsnakes/ppa \
-    && apt-get update && apt-get install -y --no-install-recommends \
-    python3.12 python3.12-venv python3.12-dev python3-pip \
-    ffmpeg libgl1 libglib2.0-0 libsm6 libxext6 libxrender-dev \
+    ffmpeg libgl1 libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
-
-RUN ln -sf /usr/bin/python3.12 /usr/bin/python3 && \
-    ln -sf /usr/bin/python3 /usr/bin/python && \
-    curl -sS https://bootstrap.pypa.io/get-pip.py | python3.12
 
 WORKDIR /app
 
 # Install Python deps (cached layer)
 COPY backend/requirements.txt .
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt && \
+RUN pip install --no-cache-dir -r requirements.txt && \
     pip install --no-cache-dir --no-deps facenet-pytorch==2.6.0
 
 # Copy application
-COPY backend/ /app/backend/
-COPY frontend/ /app/frontend/
+COPY alembic.ini .
+COPY backend/ backend/
+COPY frontend/ frontend/
+
+# Uploads are untrusted files, so do not process them as root
+RUN useradd --create-home app && \
+    mkdir -p /models /tmp/securesight/uploads /tmp/securesight/outputs && \
+    chown -R app /models /tmp/securesight
+USER app
 
 WORKDIR /app/backend
 

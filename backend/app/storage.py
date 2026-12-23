@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import logging
 from functools import lru_cache
 from pathlib import Path
 from datetime import timedelta
@@ -71,24 +72,43 @@ def delete_object(object_name: str) -> None:
 
 # ── Convenience wrappers for the analysis pipeline ─────────────────────
 
+def evidence_object(evidence_id: str, file_path: str) -> str:
+    return f"evidence/{evidence_id}/original/{Path(file_path).name}"
+
+
+def report_object(analysis_uid: str) -> str:
+    return f"reports/{analysis_uid}/report.pdf"
+
+
+def heatmap_object(analysis_uid: str, heatmap_path: str, heatmap_type: str) -> str:
+    return f"heatmaps/{analysis_uid}/{heatmap_type}_{Path(heatmap_path).name}"
+
+
+def restore_if_missing(file_path: str, object_name: str) -> bool:
+    """Fetch a file back from MinIO if its local copy was cleaned up. True if it is on disk."""
+    if Path(file_path).exists():
+        return True
+    try:
+        download_file(object_name, file_path)
+        return True
+    except Exception as e:
+        logging.getLogger(__name__).warning(f"Could not restore {object_name}: {e}")
+        return False
+
+
 def upload_analysis_file(evidence_id: str, file_path: str, content_type: str = "application/octet-stream") -> str:
     """Upload an evidence file to MinIO under evidence/<evidence_id>/original/."""
-    filename = Path(file_path).name
-    object_name = f"evidence/{evidence_id}/original/{filename}"
-    return upload_file(object_name, file_path, content_type)
+    return upload_file(evidence_object(evidence_id, file_path), file_path, content_type)
 
 
 def upload_report(analysis_uid: str, report_path: str) -> str:
     """Upload the PDF report to MinIO under reports/<analysis_uid>/."""
-    object_name = f"reports/{analysis_uid}/report.pdf"
-    return upload_file(object_name, report_path, content_type="application/pdf")
+    return upload_file(report_object(analysis_uid), report_path, content_type="application/pdf")
 
 
 def upload_heatmap(analysis_uid: str, heatmap_path: str, heatmap_type: str) -> str:
     """Upload a heatmap image to MinIO under heatmaps/<analysis_uid>/."""
-    filename = Path(heatmap_path).name
-    object_name = f"heatmaps/{analysis_uid}/{heatmap_type}_{filename}"
-    return upload_file(object_name, heatmap_path, content_type="image/png")
+    return upload_file(heatmap_object(analysis_uid, heatmap_path, heatmap_type), heatmap_path, content_type="image/png")
 
 
 def store_if_available(func, *args, **kwargs) -> str | None:
@@ -97,7 +117,6 @@ def store_if_available(func, *args, **kwargs) -> str | None:
     This allows the system to degrade gracefully: if MinIO is down,
     files remain on local disk and the pipeline still completes.
     """
-    import logging
     logger = logging.getLogger(__name__)
     try:
         ensure_bucket()

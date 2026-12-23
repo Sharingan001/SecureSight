@@ -43,7 +43,11 @@ class Base(DeclarativeBase):
 
 
 async def get_db() -> AsyncSession:  # type: ignore[misc]
-    """FastAPI dependency — yields an async DB session."""
+    """FastAPI dependency — yields an async DB session.
+
+    Always use Depends(get_db, scope="function"): the default scope commits after the reply is
+    sent, so a failed save would still be reported to the user as a success.
+    """
     async with async_session() as session:
         try:
             yield session

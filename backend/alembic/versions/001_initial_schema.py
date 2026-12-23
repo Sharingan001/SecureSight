@@ -10,7 +10,7 @@ It matches the ORM models defined in app/db/models.py exactly.
 
 from typing import Sequence, Union
 
-from alembic import op
+from alembic import context, op
 import sqlalchemy as sa
 
 revision: str = "001_initial"
@@ -20,6 +20,10 @@ depends_on: Union[str, Sequence[str], None] = None
 
 
 def upgrade() -> None:
+    # A database first started with DEBUG=true already has these tables: adopt it as it is.
+    if not context.is_offline_mode() and sa.inspect(op.get_bind()).has_table("users"):
+        return
+
     # ── Users ──────────────────────────────────────────────────────────
     op.create_table(
         "users",

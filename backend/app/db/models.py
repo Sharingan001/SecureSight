@@ -59,10 +59,10 @@ class Case(Base):
     name: Mapped[str] = mapped_column(String(255))
     reference: Mapped[str] = mapped_column(String(100), default="")
     description: Mapped[str] = mapped_column(Text, default="")
-    status: Mapped[str] = mapped_column(String(20), default="open")  # open/in_progress/review/closed
+    status: Mapped[str] = mapped_column(String(20), default="open", index=True)  # open/in_progress/review/closed
     priority: Mapped[str] = mapped_column(String(20), default="medium")  # low/medium/high/critical
     classification: Mapped[str] = mapped_column(String(50), default="unclassified")
-    created_by: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"))
+    created_by: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
@@ -118,20 +118,20 @@ class Analysis(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     uid: Mapped[str] = mapped_column(String(32), default=_uuid, unique=True, index=True)
     evidence_id: Mapped[str] = mapped_column(String(30), index=True)  # EV-YYYYMMDD-XXXX
-    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"))
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
     filename: Mapped[str] = mapped_column(String(255))
     media_type: Mapped[str] = mapped_column(String(10))  # image / video
     mime_type: Mapped[str] = mapped_column(String(100))
     file_size: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     sha512: Mapped[str] = mapped_column(String(128))
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/processing/completed/failed/deleted
+    status: Mapped[str] = mapped_column(String(20), default="pending", index=True)  # pending/processing/completed/failed/deleted
     overall_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
-    verdict: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
+    verdict: Mapped[Optional[str]] = mapped_column(String(30), nullable=True, index=True)
     storage_path: Mapped[str] = mapped_column(String(500), default="")
     report_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     exif_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="analyses")
@@ -153,7 +153,7 @@ class PipelineResult(Base):
     __tablename__ = "pipeline_results"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"))
+    analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"), index=True)
     pipeline: Mapped[str] = mapped_column(String(30))  # efficientnet, xception, ela, ...
     tier: Mapped[int] = mapped_column(Integer)  # 1-4
     score: Mapped[float] = mapped_column(Float)
@@ -170,13 +170,13 @@ class CustodyLog(Base):
     __tablename__ = "custody_logs"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"))
+    analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"), index=True)
     action: Mapped[str] = mapped_column(String(50))
     actor: Mapped[str] = mapped_column(String(255))
     ip_address: Mapped[str] = mapped_column(String(45), default="")
     details: Mapped[str] = mapped_column(Text, default="")
     file_hash: Mapped[str] = mapped_column(String(64), default="")
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
 
     analysis: Mapped["Analysis"] = relationship(back_populates="custody_logs")
 
@@ -187,7 +187,7 @@ class Heatmap(Base):
     __tablename__ = "heatmaps"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"))
+    analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"), index=True)
     heatmap_type: Mapped[str] = mapped_column(String(30))  # gradcam, ela, copy_move, ...
     storage_path: Mapped[str] = mapped_column(String(500))
     frame_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
@@ -202,10 +202,10 @@ class AuditLog(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     user_id: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    user_email: Mapped[str] = mapped_column(String(255), default="")
+    user_email: Mapped[str] = mapped_column(String(255), default="", index=True)
     endpoint: Mapped[str] = mapped_column(String(255))
     method: Mapped[str] = mapped_column(String(10))
     status_code: Mapped[int] = mapped_column(Integer, default=0)
     ip_address: Mapped[str] = mapped_column(String(45), default="")
     user_agent: Mapped[str] = mapped_column(String(500), default="")
-    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    timestamp: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)

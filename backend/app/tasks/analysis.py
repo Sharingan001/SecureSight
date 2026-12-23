@@ -10,7 +10,9 @@ Uses SYNCHRONOUS SQLAlchemy (Celery workers don't run an asyncio event loop).
 from __future__ import annotations
 
 import logging
+import shutil
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
@@ -144,6 +146,8 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
                 "pct": 10,
                 "detail": "Extracting frames and detecting faces",
             })
+            from app.storage import evidence_object, restore_if_missing
+            restore_if_missing(file_path, evidence_object(analysis.evidence_id, file_path))
             preprocess_result = preprocess(file_path, media_type)
 
             # Custody log — analysis start
@@ -340,9 +344,14 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
             return {"status": "failed", "detail": str(exc)[:500]}
 
 
+def _remove_folder(folder: Path) -> None:
+    if folder.exists():
+        shutil.rmtree(folder)
+
+
 @celery_app.task(bind=True, max_retries=3, default_retry_delay=10)
 def delete_analysis_files_task(self, analysis_uid: str, evidence_id: str):
-    """Clean up MinIO objects for a deleted analysis.
+    """Clean up the MinIO objects and local files of a deleted analysis.
 
     Evidence files are only deleted if NO other Analysis rows reference
     the same evidence_id — preventing data destruction for re-analyses.
@@ -367,6 +376,8 @@ def delete_analysis_files_task(self, analysis_uid: str, evidence_id: str):
         for obj in heatmap_objs:
             client.remove_object(settings.MINIO_BUCKET, obj.object_name)
 
+        _remove_folder(settings.OUTPUT_DIR / analysis_uid)
+
         # 3. Delete evidence ONLY if this was the last analysis referencing it
         # (deleted analyses keep their row for the custody log, so they don't count)
         with SyncSession() as db:
@@ -386,6 +397,7 @@ def delete_analysis_files_task(self, analysis_uid: str, evidence_id: str):
             )
             for obj in evidence_objs:
                 client.remove_object(settings.MINIO_BUCKET, obj.object_name)
+            _remove_folder(settings.UPLOAD_DIR / evidence_id)
             logger.info(f"Evidence {evidence_id} deleted (no remaining analyses)")
         else:
             logger.info(

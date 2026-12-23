@@ -25,7 +25,7 @@ router = APIRouter(prefix="/api/v1/cases", tags=["cases"])
 
 @router.get("", response_model=list[CaseResponse])
 async def list_cases(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     """List all cases for the current user (or all cases for admin)."""
@@ -56,7 +56,7 @@ async def list_cases(
 @router.post("", response_model=CaseResponse, status_code=status.HTTP_201_CREATED)
 async def create_case(
     req: CaseCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("examiner")),
 ):
     """Create a new forensic case."""
@@ -88,7 +88,7 @@ async def create_case(
 @router.get("/{case_id}", response_model=CaseResponse)
 async def get_case(
     case_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     """Get case details by ID."""
@@ -120,7 +120,7 @@ async def get_case(
 async def update_case(
     case_id: str,
     req: CaseUpdate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("examiner")),
 ):
     """Update case metadata (name, status, priority, description)."""
@@ -176,7 +176,7 @@ class EvidenceResponse(BaseModel):
 async def add_evidence(
     case_id: str,
     req: AddEvidenceRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("examiner")),
 ):
     """Link an analysis result to a case as evidence."""
@@ -208,7 +208,7 @@ async def add_evidence(
 @router.get("/{case_id}/notes", response_model=list[CaseNoteResponse])
 async def get_notes(
     case_id: str,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
     """Get all notes for a case."""
@@ -235,7 +235,7 @@ async def get_notes(
 async def add_note(
     case_id: str,
     req: CaseNoteCreate,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("examiner")),
 ):
     """Add a note to a case."""

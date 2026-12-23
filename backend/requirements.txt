@@ -11,8 +11,8 @@ websockets==14.1
 slowapi==0.1.10
 
 # ML / Deep Learning
-torch>=2.5.0
-torchvision>=0.16.0
+torch==2.16.0
+torchvision==0.29.2
 timm==1.0.12
 
 # Computer Vision
@@ -22,18 +22,18 @@ opencv-python-headless==4.10.0.84
 mediapipe==0.10.20
 
 # Image / Audio Processing
-Pillow>=10.2.0
-numpy>=1.26.0
-scipy>=1.12.0
-scikit-image>=0.22.0
+Pillow==13.0.0
+numpy==1.26.4
+scipy==1.17.1
+scikit-image==0.26.0
 librosa==0.10.2.post1
 soundfile==0.12.1
 
 # Database
 sqlalchemy[asyncio]==2.0.36
 asyncpg==0.30.0
-aiosqlite>=0.20.0       # SQLite async driver (local dev fallback)
-psycopg2-binary>=2.9.9  # Required: Celery workers + Alembic use sync psycopg2 driver
+aiosqlite==0.22.1       # SQLite async driver (local dev fallback)
+psycopg2-binary==2.9.13  # Required: Celery workers + Alembic use sync psycopg2 driver
 alembic==1.14.1
 
 # Task Queue
@@ -45,7 +45,7 @@ minio==7.2.12
 
 # Auth / Security
 PyJWT==2.15.1
-bcrypt>=4.0.0
+bcrypt==5.1.0
 pyotp==2.9.0
 
 # Reporting
@@ -55,7 +55,7 @@ reportlab==4.2.5
 exifread==3.0.0
 
 # HuggingFace (AI Ensemble models)
-transformers>=4.36.0
+transformers==5.27.1
 
 # Data Validation
 pydantic==2.10.4

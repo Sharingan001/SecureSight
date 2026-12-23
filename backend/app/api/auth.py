@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 
 @router.post("/register", response_model=TokenResponse)
 @limiter.limit("5/minute")
-async def register(request: Request, req: RegisterRequest = Body(...), db: AsyncSession = Depends(get_db)):
+async def register(request: Request, req: RegisterRequest = Body(...), db: AsyncSession = Depends(get_db, scope="function")):
     existing = await crud.get_user_by_email(db, req.email)
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -62,7 +62,7 @@ class LoginResponse(BaseModel):
 
 @router.post("/login", response_model=LoginResponse)
 @limiter.limit("10/minute")
-async def login(request: Request, req: LoginRequest = Body(...), db: AsyncSession = Depends(get_db)):
+async def login(request: Request, req: LoginRequest = Body(...), db: AsyncSession = Depends(get_db, scope="function")):
     user = await crud.get_user_by_email(db, req.email)
     if not user or not verify_password(req.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -100,7 +100,7 @@ class TwoFALoginRequest(BaseModel):
 
 @router.post("/login/2fa", response_model=TokenResponse)
 @limiter.limit("5/minute")
-async def login_with_2fa(request: Request, req: TwoFALoginRequest = Body(...), db: AsyncSession = Depends(get_db)):
+async def login_with_2fa(request: Request, req: TwoFALoginRequest = Body(...), db: AsyncSession = Depends(get_db, scope="function")):
     """Complete login for accounts with 2FA enabled."""
     user = await crud.get_user_by_email(db, req.email)
     if not user or not verify_password(req.password, user.hashed_password):
@@ -165,7 +165,7 @@ async def logout(
 
 @router.post("/api-key", response_model=ApiKeyResponse)
 async def create_api_key_endpoint(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Generate a new API key for the authenticated user.
@@ -203,7 +203,7 @@ class TwoFAStatusResponse(BaseModel):
 
 @router.post("/2fa/setup", response_model=TwoFASetupResponse)
 async def setup_2fa(
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Generate a new TOTP secret for 2FA enrollment.
@@ -228,7 +228,7 @@ async def setup_2fa(
 @router.post("/2fa/verify", response_model=TwoFAStatusResponse)
 async def verify_2fa_setup(
     req: TwoFAVerifyRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Verify the TOTP code to activate 2FA.
@@ -253,7 +253,7 @@ async def verify_2fa_setup(
 @router.delete("/2fa", response_model=TwoFAStatusResponse)
 async def disable_2fa(
     req: TwoFAVerifyRequest,
-    db: AsyncSession = Depends(get_db),
+    db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Disable 2FA. Requires a valid TOTP code to confirm."""

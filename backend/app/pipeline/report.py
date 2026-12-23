@@ -1,6 +1,6 @@
-"""Court-Ready PDF Forensic Report Generator — ISO/IEC 27037:2012 Compliant.
+"""PDF Forensic Report Generator.
 
-Generates comprehensive digital forensic examination reports following:
+Generates digital forensic examination reports guided by (not certified against):
   - ISO/IEC 27037:2012 — Digital Evidence Identification, Collection & Preservation
   - ISO/IEC 27041:2015 — Assuring Suitability of Investigation Methods
   - ISO/IEC 27042:2015 — Analysis and Interpretation of Digital Evidence
@@ -10,9 +10,9 @@ Report Structure:
   1. Cover Page with classification & ISO markings
   2. Table of Contents
   3. Executive Summary with color-coded verdict
-  4. Scope & Methodology (ISO 27041 compliance)
+  4. Scope & Methodology (guided by ISO 27041)
   5. Evidence Description & Integrity (dual-hash verification)
-  6. Chain of Custody Log (ISO 27037 compliance)
+  6. Chain of Custody Log (guided by ISO 27037)
   7. Detection Pipeline Results (all 15 pipelines)
   8. Visual Evidence (GradCAM heatmaps, ELA overlays)
   9. EXIF Metadata Analysis
@@ -286,7 +286,7 @@ def generate_report(
     examiner_name: str = "SecureSight Automated Forensic Examiner",
     failed_pipelines: list[str] | None = None,
 ) -> str:
-    """Generate a court-ready ISO 27037/27042 compliant PDF forensic report."""
+    """Generate the PDF forensic report."""
 
     doc = SimpleDocTemplate(
         output_path, pagesize=A4,
@@ -334,7 +334,7 @@ def generate_report(
     elements.append(HRFlowable(width="60%", thickness=2, color=ACCENT,
                                spaceAfter=8, hAlign="CENTER"))
 
-    # ISO compliance badges
+    # Standards used as guidance
     iso_text = (
         f'<font color="{_c(ACCENT)}"><b>ISO/IEC 27037:2012</b></font>'
         f'<font color="{_c(BODY_COLOR)}"> &nbsp;·&nbsp; </font>'
@@ -358,7 +358,7 @@ def generate_report(
         ["Examiner",            examiner_name],
         ["Examination Method",  "Automated Multi-Pipeline AI & Forensic Analysis"],
         ["Software Version",    "SecureSight v2.0"],
-        ["Report Standard",     "ISO/IEC 27037:2012 / 27041:2015 / 27042:2015"],
+        ["Guidance Used",       "ISO/IEC 27037:2012 / 27041:2015 / 27042:2015"],
     ]
     cover_table = Table(cover_data, colWidths=[55 * mm, 115 * mm])
     cover_table.setStyle(TableStyle([
@@ -548,18 +548,19 @@ def generate_report(
     elements.extend(_section_header(f"{section}. Scope & Methodology", S))
 
     elements.append(Paragraph(
-        "This examination was conducted in accordance with the following international standards:",
+        "The following standards were used as guidance. SecureSight has not been independently "
+        "assessed or certified against any of them:",
         S["body"],
     ))
     elements.append(Spacer(1, 6))
 
     standards = [
-        ["Standard",          "Title",                                                                "Compliance"],
-        ["ISO/IEC 27037:2012", "Digital Evidence — Identification, Collection, Acquisition & Preservation", "✔ Full"],
-        ["ISO/IEC 27041:2015", "Assuring Suitability and Adequacy of Investigation Methods",            "✔ Full"],
-        ["ISO/IEC 27042:2015", "Analysis and Interpretation of Digital Evidence",                       "✔ Full"],
-        ["SWGDE v3.0",         "Best Practices for Digital & Multimedia Evidence",                      "✔ Partial"],
-        ["NIST SP 800-86",     "Guide to Integrating Forensic Techniques into Incident Response",       "✔ Partial"],
+        ["Standard",          "Title",                                                                "Use"],
+        ["ISO/IEC 27037:2012", "Digital Evidence — Identification, Collection, Acquisition & Preservation", "Guidance"],
+        ["ISO/IEC 27041:2015", "Assuring Suitability and Adequacy of Investigation Methods",            "Guidance"],
+        ["ISO/IEC 27042:2015", "Analysis and Interpretation of Digital Evidence",                       "Guidance"],
+        ["SWGDE v3.0",         "Best Practices for Digital & Multimedia Evidence",                      "Guidance"],
+        ["NIST SP 800-86",     "Guide to Integrating Forensic Techniques into Incident Response",       "Guidance"],
     ]
     std_table = Table(standards, colWidths=[38 * mm, 100 * mm, 32 * mm])
     std_table.setStyle(_table_style())
@@ -606,7 +607,7 @@ def generate_report(
     elements.append(Paragraph(
         "The following digital evidence was submitted for examination. Cryptographic hash "
         "values were computed at the time of intake to ensure evidence integrity throughout "
-        "the examination process, in compliance with <b>ISO/IEC 27037:2012 §7.1.3</b>.",
+        "the examination process, guided by <b>ISO/IEC 27037:2012 §7.1.3</b>.",
         S["body"],
     ))
     elements.append(Spacer(1, 8))
@@ -638,7 +639,7 @@ def generate_report(
 
     elements.append(Paragraph(
         "The following chain of custody log documents all actions performed on the "
-        "evidence, in compliance with <b>ISO/IEC 27037:2012 §7.2</b>. Each entry "
+        "evidence, guided by <b>ISO/IEC 27037:2012 §7.2</b>. Each entry "
         "includes the action performed, the actor, timestamp, and cryptographic hash.",
         S["body"],
     ))
@@ -832,7 +833,7 @@ def generate_report(
     elements.extend(_section_header(f"{section}. Findings & Interpretation", S))
 
     elements.append(Paragraph(
-        "In accordance with <b>ISO/IEC 27042:2015 §8</b>, the following interpretation "
+        "Guided by <b>ISO/IEC 27042:2015 §8</b>, the following interpretation "
         "is provided based on the aggregated results of all active detection pipelines:",
         S["body"],
     ))
@@ -944,10 +945,10 @@ def generate_report(
     elements.append(Spacer(1, 12))
 
     elements.append(Paragraph(
-        "I hereby certify that this report accurately represents the findings of the "
-        "digital forensic examination conducted on the submitted evidence. The examination "
-        "was performed using scientifically validated methods in accordance with "
-        "ISO/IEC 27037:2012, ISO/IEC 27041:2015, and ISO/IEC 27042:2015.",
+        "This report records the output of an automated examination of the submitted "
+        "evidence. The detection methods have not been independently validated: they miss many "
+        "fakes, especially face swaps, and sometimes flag genuine photos. A qualified examiner "
+        "must review the evidence before anyone relies on this report.",
         ParagraphStyle("", parent=S["body"], fontSize=10.5, leading=16),
     ))
     elements.append(Spacer(1, 22))
