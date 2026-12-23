@@ -112,7 +112,7 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
             select(Analysis).where(Analysis.id == analysis_id)
         ).scalars().first()
 
-        if not analysis:
+        if not analysis or analysis.status == "deleted":
             logger.error(f"Analysis #{analysis_id} not found")
             return {"status": "error", "detail": "Analysis not found"}
 
@@ -238,6 +238,7 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
                 pipeline_scores=ensemble_result["pipeline_scores"],
                 custody_log=custody_dicts,
                 heatmap_paths=[v["path"] for v in visuals],
+                failed_pipelines=ensemble_result["failed_pipelines"],
             )
 
             # Persist report + heatmaps to MinIO
@@ -252,6 +253,13 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
             if "exif_data" in exif_result:
                 exif_data = exif_result["exif_data"]
 
+            # The user may have deleted this analysis while it was running
+            db.refresh(analysis, ["status"], with_for_update=True)
+            if analysis.status == "deleted":
+                db.rollback()
+                delete_analysis_files_task.delay(analysis.uid, analysis.evidence_id)
+                return {"status": "deleted"}
+
             # Update analysis — success
             analysis.overall_score = ensemble_result["overall_score"]
             analysis.verdict = ensemble_result["verdict"]
@@ -265,7 +273,10 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
                 analysis_id=analysis.id,
                 action="analysis_complete",
                 actor="celery_worker",
-                details=f"Verdict: {ensemble_result['verdict']} (score: {ensemble_result['overall_score']:.1f})",
+                details=(
+                    f"Verdict: {ensemble_result['verdict']} (score: {ensemble_result['overall_score']:.1f}). "
+                    f"Pipelines that could not run: {', '.join(ensemble_result['failed_pipelines']) or 'none'}"
+                ),
                 file_hash=sha256,
             ))
             db.commit()
@@ -288,7 +299,7 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
             try:
                 with SyncSession() as db2:
                     a = db2.execute(select(Analysis).where(Analysis.id == analysis_id)).scalars().first()
-                    if a:
+                    if a and a.status != "deleted":
                         a.status = "failed"
                         a.completed_at = datetime.now(timezone.utc)
                         db2.add(CustodyLog(
@@ -357,11 +368,16 @@ def delete_analysis_files_task(self, analysis_uid: str, evidence_id: str):
             client.remove_object(settings.MINIO_BUCKET, obj.object_name)
 
         # 3. Delete evidence ONLY if this was the last analysis referencing it
+        # (deleted analyses keep their row for the custody log, so they don't count)
         with SyncSession() as db:
             remaining = db.execute(
                 select(func.count())
                 .select_from(Analysis)
-                .where(Analysis.evidence_id == evidence_id)
+                .where(
+                    Analysis.evidence_id == evidence_id,
+                    Analysis.uid != analysis_uid,
+                    Analysis.status != "deleted",
+                )
             ).scalar() or 0
 
         if remaining == 0:

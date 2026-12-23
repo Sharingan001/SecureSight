@@ -140,6 +140,13 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
         """Returns (name, result, success)."""
         try:
             result = fn(*args)
+            # Pipelines report "could not analyze" as score 0.0 plus an error/status detail.
+            # That is not evidence of authenticity, so it must not be scored.
+            details = result.get("details", {})
+            reason = details.get("error") or details.get("status")
+            if reason:
+                logger.warning(f"Pipeline '{name}' could not run: {reason}")
+                return name, result, False
             return name, result, True
         except Exception as e:
             logger.error(f"Pipeline '{name}' crashed: {e}", exc_info=True)
@@ -230,17 +237,7 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
             tasks.append(("audio", fn, preprocess.audio_path))
 
     # ── Execute in parallel ──────────────────────────────────────────
-    if not tasks:
-        return {
-            "overall_score": 0.0,
-            "verdict": "AUTHENTIC",
-            "pipeline_scores": [],
-            "total_execution_ms": 0,
-            "results_raw": {},
-            "failed_pipelines": [],
-        }
-
-    with ThreadPoolExecutor(max_workers=min(len(tasks), 8)) as pool:
+    with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {
             pool.submit(_run_pipeline, name, fn, *args): name
             for name, fn, *args in tasks
@@ -254,16 +251,10 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
                 # CRITICAL: Do NOT add failed pipelines to results.
                 # They must not participate in scoring.
 
-    if not results:
-        # Every pipeline failed — report the failure honestly
-        return {
-            "overall_score": 0.0,
-            "verdict": "AUTHENTIC",
-            "pipeline_scores": [],
-            "total_execution_ms": int((time.perf_counter() - t0) * 1000),
-            "results_raw": {},
-            "failed_pipelines": failed_pipelines,
-        }
+    if not results.keys() & {"efficientnet", "xception", "ai_ensemble"}:
+        # The remaining heuristics score low on almost anything, so a verdict from them
+        # alone would read as "authentic". Fail the analysis instead.
+        raise RuntimeError(f"No AI detector could run, refusing to give a verdict. Failed: {failed_pipelines}")
 
     # ── Weighted ensemble (only successful pipelines) ────────────────
     weighted_sum = 0.0

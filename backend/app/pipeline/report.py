@@ -283,6 +283,7 @@ def generate_report(
     custody_log: list[dict[str, Any]] | None = None,
     heatmap_paths: list[str] | None = None,
     examiner_name: str = "SecureSight Automated Forensic Examiner",
+    failed_pipelines: list[str] | None = None,
 ) -> str:
     """Generate a court-ready ISO 27037/27042 compliant PDF forensic report."""
 
@@ -886,7 +887,7 @@ def generate_report(
     elements.extend(_section_header(f"{section}. Conclusions & Limitations", S))
 
     elements.append(Paragraph(
-        f"Based on comprehensive automated analysis using 15 independent detection "
+        f"Based on automated analysis using {len(pipeline_scores or [])} detection "
         f"pipelines, the submitted file <b>'{filename}'</b> "
         f"(Evidence ID: <b>{evidence_id}</b>) received an overall score of "
         f"<b>{overall_score:.1f}/100</b> with a verdict of "
@@ -910,6 +911,9 @@ def generate_report(
         "Video analysis accuracy depends on sampling rate; subtle per-frame "
         "manipulations in undersampled segments may be missed.",
     ]
+    if failed_pipelines:
+        limitations.insert(0, "<b>These pipelines could not run on this file and did not contribute "
+                              f"to the score: {', '.join(failed_pipelines)}.</b>")
     for i, lim in enumerate(limitations):
         elements.append(Paragraph(
             f'<font color="{_c(ACCENT)}"><b>L{i+1}</b></font> &nbsp; {lim}',

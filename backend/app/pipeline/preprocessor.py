@@ -9,15 +9,20 @@ Optimized: vectorized OpenCV ops, batch face detection, frame skipping.
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Optional
+from unittest.mock import patch
 
 import cv2
 import numpy as np
 
 from app.config import settings
+
+logger = logging.getLogger(__name__)
 
 # ── Face detector (lazy-loaded) ────────────────────────────────────────
 _detector = None
@@ -33,20 +38,24 @@ def _get_detector():
 
     # Try MTCNN first (more accurate + GPU)
     try:
+        import torch
         from facenet_pytorch import MTCNN
-        _detector = MTCNN(
-            image_size=settings.FACE_CROP_SIZE,
-            margin=40,
-            min_face_size=settings.FACE_MIN_SIZE,
-            thresholds=[0.6, 0.7, 0.7],
-            keep_all=True,
-            device=settings.resolved_device,
-            post_process=False,
-        )
+        # facenet-pytorch bundles old-format weights that torch>=2.6 refuses to load by
+        # default. They ship inside the package (not user input), so allow only this load.
+        with patch.object(torch, "load", partial(torch.load, weights_only=False)):
+            _detector = MTCNN(
+                image_size=settings.FACE_CROP_SIZE,
+                margin=40,
+                min_face_size=settings.FACE_MIN_SIZE,
+                thresholds=[0.6, 0.7, 0.7],
+                keep_all=True,
+                device=settings.resolved_device,
+                post_process=False,
+            )
         _backend = "mtcnn"
         return _detector, _backend
-    except ImportError:
-        pass
+    except Exception as exc:
+        logger.warning(f"MTCNN unavailable, using Haar cascade face detection: {exc}")
 
     # Fallback: OpenCV Haar Cascade (always available with cv2)
     cascade_path = cv2.data.haarcascades + "haarcascade_frontalface_default.xml"

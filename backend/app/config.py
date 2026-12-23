@@ -63,7 +63,11 @@ class Settings(BaseSettings):
     # ── Pipeline ───────────────────────────────────────────────────────
     MAX_UPLOAD_MB: int = 500
     ALLOWED_IMAGE_TYPES: list[str] = ["image/jpeg", "image/png", "image/webp", "image/bmp", "image/tiff"]
-    ALLOWED_VIDEO_TYPES: list[str] = ["video/mp4", "video/avi", "video/mov", "video/webm", "video/mkv"]
+    # Includes the types browsers really send for .mov, .avi and .mkv; keep in sync with app.js
+    ALLOWED_VIDEO_TYPES: list[str] = [
+        "video/mp4", "video/avi", "video/mov", "video/webm", "video/mkv",
+        "video/quicktime", "video/x-msvideo", "video/x-matroska", "video/matroska",
+    ]
     VIDEO_SAMPLE_FPS: float = 2.0  # frames per second to sample
     MAX_VIDEO_FRAMES: int = 120
     FACE_MIN_SIZE: int = 40  # px — ignore faces smaller than this

@@ -565,7 +565,8 @@ async def get_custody_log(
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_min_role("viewer")),
 ):
-    analysis = await crud.get_analysis_by_uid(db, analysis_id)
+    # The custody log must stay readable after the analysis is deleted
+    analysis = await crud.get_analysis_by_uid(db, analysis_id, include_deleted=True)
     if not analysis:
         raise HTTPException(404, "Analysis not found")
 
@@ -582,10 +583,11 @@ async def get_custody_log(
 @router.delete("/results/{analysis_id}")
 async def delete_analysis_endpoint(
     analysis_id: str,
+    request: Request,
     db: AsyncSession = Depends(get_db),
     current_user: User = Depends(require_min_role("examiner")),
 ):
-    """Delete an analysis and enqueue background cleanup of MinIO storage."""
+    """Hide an analysis and queue removal of its MinIO files. The record and custody log are kept."""
     analysis = await crud.get_analysis_by_uid(db, analysis_id)
     if not analysis:
         raise HTTPException(404, "Analysis not found")
@@ -593,13 +595,19 @@ async def delete_analysis_endpoint(
     if analysis.user_id != current_user.id and current_user.role != "admin":
         raise HTTPException(403, "Access denied: can only delete your own analyses unless admin")
 
-    # Queue storage cleanup BEFORE deleting from DB
-    # (need evidence_id and uid which will be gone after delete)
+    # Queue storage cleanup first: if the broker is down, nothing is marked deleted
     from app.tasks.analysis import delete_analysis_files_task
     delete_analysis_files_task.delay(analysis.uid, analysis.evidence_id)
 
-    # Delete from DB — pass pre-fetched object directly (Bug 3 fix)
     await crud.delete_analysis(db, analysis)
+    await crud.add_custody_log(
+        db, analysis.id,
+        action="analysis_deleted",
+        actor=current_user.email,
+        ip_address=request.client.host if request.client else "unknown",
+        details="Analysis deleted; removal of its files from object storage queued",
+        file_hash=analysis.sha256,
+    )
 
     return {"status": "ok", "detail": "Analysis deleted and storage cleanup queued"}
 

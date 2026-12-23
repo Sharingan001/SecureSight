@@ -49,8 +49,11 @@ async def create_analysis(db: AsyncSession, **kwargs) -> Analysis:
     return analysis
 
 
-async def get_analysis_by_uid(db: AsyncSession, uid: str) -> Optional[Analysis]:
-    result = await db.execute(select(Analysis).where(Analysis.uid == uid))
+async def get_analysis_by_uid(db: AsyncSession, uid: str, include_deleted: bool = False) -> Optional[Analysis]:
+    q = select(Analysis).where(Analysis.uid == uid)
+    if not include_deleted:
+        q = q.where(Analysis.status != "deleted")
+    result = await db.execute(q)
     return result.scalars().first()
 
 
@@ -72,7 +75,7 @@ async def get_analysis_by_sha256(
     Returns:
         The most recent matching Analysis, or None.
     """
-    q = select(Analysis).where(Analysis.sha256 == sha256)
+    q = select(Analysis).where(Analysis.sha256 == sha256, Analysis.status != "deleted")
     if exclude_status:
         q = q.where(Analysis.status != exclude_status)
     q = q.order_by(Analysis.created_at.desc())
@@ -89,21 +92,22 @@ async def update_analysis(db: AsyncSession, analysis: Analysis, **kwargs) -> Ana
 
 
 async def delete_analysis(db: AsyncSession, analysis: Analysis) -> None:
-    """Delete a pre-fetched Analysis object. Cascade handles child records.
-    
-    The caller must NOT re-fetch — pass the already-loaded object to avoid
-    an unnecessary DB round-trip and a mid-session commit.
+    """Mark a pre-fetched Analysis as deleted, hiding it everywhere except its custody log.
+
+    The row must stay: removing it would cascade to custody_logs and destroy
+    the chain of custody.
     """
-    await db.delete(analysis)
-    await db.flush()  # Stage the delete; get_db() commits on exit
+    analysis.status = "deleted"
+    await db.flush()  # Stage the change; get_db() commits on exit
 
 
 async def get_user_analyses(db: AsyncSession, user_id: int, page: int = 1, per_page: int = 20):
     offset = (page - 1) * per_page
-    count_q = select(func.count()).select_from(Analysis).where(Analysis.user_id == user_id)
+    visible = (Analysis.user_id == user_id, Analysis.status != "deleted")
+    count_q = select(func.count()).select_from(Analysis).where(*visible)
     total = (await db.execute(count_q)).scalar() or 0
 
-    items_q = (select(Analysis).where(Analysis.user_id == user_id)
+    items_q = (select(Analysis).where(*visible)
                .order_by(Analysis.created_at.desc()).offset(offset).limit(per_page))
     items = (await db.execute(items_q)).scalars().all()
 

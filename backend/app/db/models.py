@@ -66,7 +66,8 @@ class Case(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
-    evidence: Mapped[list["CaseEvidence"]] = relationship(back_populates="case")
+    # Every case endpoint reads this; async sessions cannot lazy-load it on access
+    evidence: Mapped[list["CaseEvidence"]] = relationship(back_populates="case", lazy="selectin")
     notes: Mapped[list["CaseNote"]] = relationship(back_populates="case")
     assignments: Mapped[list["CaseAssignment"]] = relationship(back_populates="case")
 
@@ -124,7 +125,7 @@ class Analysis(Base):
     file_size: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
     sha512: Mapped[str] = mapped_column(String(128))
-    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/processing/completed/failed
+    status: Mapped[str] = mapped_column(String(20), default="pending")  # pending/processing/completed/failed/deleted
     overall_score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
     verdict: Mapped[Optional[str]] = mapped_column(String(30), nullable=True)
     storage_path: Mapped[str] = mapped_column(String(500), default="")

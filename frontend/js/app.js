@@ -212,7 +212,8 @@ async function processFile(file) {
 
     // Client-side type validation
     const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/tiff',
-                        'video/mp4', 'video/avi', 'video/mov', 'video/webm', 'video/mkv'];
+                        'video/mp4', 'video/avi', 'video/mov', 'video/webm', 'video/mkv',
+                        'video/quicktime', 'video/x-msvideo', 'video/x-matroska', 'video/matroska'];
     if (file.type && !validTypes.includes(file.type)) {
         alert(`Unsupported file type: ${file.type}\nAccepted: JPEG, PNG, WebP, BMP, TIFF, MP4, AVI, MOV, MKV`);
         return;
@@ -454,8 +455,20 @@ function renderResults(data) {
     });
 
     // Report / Custody buttons
-    document.getElementById('btnReport').onclick = () => {
-        if (data.report_url) window.open(`${API.replace('/api/v1', '')}${data.report_url}`, '_blank');
+    document.getElementById('btnReport').onclick = async () => {
+        if (!data.report_url) return;
+        try {
+            // Must go through authFetch: a plain link cannot send the login token
+            const res = await authFetch(`${window.location.origin}${data.report_url}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const link = document.createElement('a');
+            link.href = URL.createObjectURL(await res.blob());
+            link.download = `SecureSight_Report_${data.analysis_id}.pdf`;
+            link.click();
+            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+        } catch (e) {
+            alert(`Could not download the report: ${e.message}`);
+        }
     };
     document.getElementById('btnCustody').onclick = () => {
         loadCustody(data.analysis_id);
@@ -629,6 +642,7 @@ async function loadCustody(id) {
             analysis_start: '🔬 Analysis Started',
             analysis_complete: '✅ Analysis Completed',
             analysis_failed: '❌ Analysis Failed',
+            analysis_deleted: '🗑️ Analysis Deleted',
         };
 
         tl.innerHTML = '';
