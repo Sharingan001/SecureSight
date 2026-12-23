@@ -134,7 +134,7 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
         const data = await res.json();
 
         if (!res.ok) {
-            throw new Error(data.detail || 'Authentication failed');
+            throw new Error(data.detail || data.error || 'Authentication failed');
         }
 
         if (data.requires_2fa) {
@@ -232,7 +232,7 @@ async function processFile(file) {
         const res = await authFetch(`${API}/analyze`, { method: 'POST', body: fd });
         if (!res.ok) {
             const err = await res.json().catch(() => ({}));
-            throw new Error(err.detail || `Server error ${res.status}`);
+            throw new Error(err.detail || err.error || `Server error ${res.status}`);
         }
         const submitted = await res.json();
         const analysisId = submitted.analysis_id;
