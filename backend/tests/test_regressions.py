@@ -56,20 +56,69 @@ def _run_ensemble(monkeypatch, results: dict[str, dict]):
     )
 
 
-FAILED_AI = {"score": 0.0, "details": {"error": "No models loaded"}}
+MAIN_REAL = {"ai_ensemble": {"score": 0.001, "details": {}}}
+MAIN_FAKE = {"ai_ensemble": {"score": 0.99, "details": {}}}
 
 
 def test_failed_model_does_not_vote_authentic(monkeypatch):
-    fake_face = {"efficientnet": {"score": 0.9, "details": {}}}
-    without = _run_ensemble(monkeypatch, fake_face)
-    failed = _run_ensemble(monkeypatch, {**fake_face, "ai_ensemble": FAILED_AI})
+    without = _run_ensemble(monkeypatch, MAIN_FAKE)
+    failed = _run_ensemble(monkeypatch, {**MAIN_FAKE, "efficientnet": {"score": 0.0, "details": {"error": "x"}}})
     assert failed["overall_score"] == pytest.approx(without["overall_score"])
-    assert failed["failed_pipelines"] == ["ai_ensemble"]
+    assert failed["failed_pipelines"] == ["efficientnet"]
 
 
-def test_no_verdict_when_no_ai_detector_ran(monkeypatch):
-    with pytest.raises(RuntimeError, match="No AI detector"):
-        _run_ensemble(monkeypatch, {"ai_ensemble": FAILED_AI, "ela": {"score": 0.1, "details": {}}})
+def test_no_verdict_without_the_main_detector(monkeypatch):
+    with pytest.raises(RuntimeError, match="main AI detector"):
+        _run_ensemble(monkeypatch, {"ai_ensemble": {"score": 0.0, "details": {"error": "x"}},
+                                    "efficientnet": {"score": 0.9, "details": {}}})
+
+
+def test_main_model_decides_the_verdict(monkeypatch):
+    others = lambda s: {n: {"score": s, "details": {}} for n in ("efficientnet", "ela", "frequency", "copy_move", "noise_analysis")}
+    assert _run_ensemble(monkeypatch, {**others(0.6), **MAIN_REAL})["verdict"] == "LIKELY_AUTHENTIC"
+    assert _run_ensemble(monkeypatch, {**others(0.0), **MAIN_FAKE})["verdict"] == "LIKELY_FAKE"
+    # Real photos sometimes score near 1, so one model must never "confirm" a fake.
+    assert _run_ensemble(monkeypatch, {**others(1.0), **MAIN_FAKE})["verdict"] == "LIKELY_FAKE"
+
+
+def test_supporting_models_cannot_outvote_the_main_one(monkeypatch):
+    from app.models import ai_ensemble
+    model = lambda label, score: lambda img: [{"label": label, "score": score}]
+    monkeypatch.setattr(ai_ensemble, "_models", {"haywoodsloan": model("artificial", 0.003),
+                                                 "umm_maybe": model("artificial", 0.9), "ateeqq": model("ai", 0.999)})
+    result = ai_ensemble.predict(np.zeros((64, 64, 3), np.uint8))
+    assert result["score"] == 0.003
+    assert result["details"]["voting"]["ai_votes"] == 2
+
+
+def test_main_model_is_loaded_again_after_a_failure(monkeypatch):
+    from app.models import ai_ensemble
+    calls = []
+    def flaky(task, model, device):
+        calls.append(model)
+        if len(calls) == 1:
+            raise OSError("network")
+        return model
+    monkeypatch.setattr(ai_ensemble, "_models", {})
+    monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(pipeline=flaky))
+    assert "haywoodsloan" not in ai_ensemble._load_models()
+    assert "haywoodsloan" in ai_ensemble._load_models()
+    assert len(calls) == 4  # the two that loaded the first time are not loaded again
+
+
+def test_black_opening_frame_does_not_decide_a_video():
+    score = lambda frame: {"score": float(frame)}
+    assert ensemble._median_frame(score)([0.0] + [0.9] * 20)["score"] == 0.9
+    assert ensemble._median_frame(score)([0.7])["score"] == 0.7
+
+
+def test_analyses_reuse_the_same_threads(monkeypatch):
+    before = None
+    for _ in range(4):
+        _run_ensemble(monkeypatch, {**MAIN_REAL, **{n: {"score": 0.1, "details": {}} for n in ("ela", "copy_move", "frequency")}})
+        names = {t.ident for t in ensemble._pool._threads}
+        assert len(names) <= 8 and (before is None or before <= names)
+        before = names
 
 
 # ── API ────────────────────────────────────────────────────────────────

@@ -1,14 +1,12 @@
 """Adaptive Ensemble Scorer — Calibrated weighted fusion + 5-tier verdict.
 
 Runs all applicable pipelines in parallel via ThreadPoolExecutor,
-aggregates via calibrated weighted average with cross-validation
-heuristics, maps to verdict with confidence.
+aggregates via calibrated weighted average, maps to verdict.
 
-NOTE: This is NOT a Bayesian system. The fusion uses empirically
-tuned weights and threshold-based cross-validation between DL
-models. The constants were chosen based on observed false-positive
-patterns and should be periodically re-calibrated against a held-out
-validation set.
+The main AI model (see ai_ensemble.py) carries most of the weight because it was the
+only pipeline that clearly told fakes from real photos on images outside the training
+data. It rarely detects face swaps, so a low score does not prove a photo is real.
+Re-measure on held-out images before changing the constants.
 
 All model imports are wrapped in try/except so unavailable models are
 skipped — but failed pipelines are EXCLUDED from scoring, not zero-scored.
@@ -28,13 +26,17 @@ from app.pipeline.preprocessor import PreprocessResult
 
 logger = logging.getLogger(__name__)
 
+# One pool for the life of the process. Creating a pool per analysis leaked about 13
+# threads each time, because PyTorch keeps helper threads for every thread that calls it.
+_pool = ThreadPoolExecutor(max_workers=8)
+
 # 15 total pipeline definitions. Not all run for every input:
 # - Face-only pipelines skip when no face detected
 # - Video-only pipelines skip for images
 # - Xception skips when no trained weights available
 PIPELINE_WEIGHTS = {
     "efficientnet": 0.25,   # Celeb-DF + AI trained (face crops only)
-    "ai_ensemble": 0.25,    # 3-model ensemble (full image, handles all AI types)
+    "ai_ensemble": 3.0,     # main AI model on the full image: about 85% of the score for a photo
     "xception": 0.10,       # XceptionNet (face crops only)
     "frequency": 0.04,
     "temporal": 0.04,
@@ -61,6 +63,16 @@ PIPELINE_TIERS = {
 def _sigmoid_calibrate(score: float, steepness: float = 10.0, midpoint: float = 0.5) -> float:
     """Sigmoid calibration to sharpen probabilities."""
     return float(1.0 / (1.0 + np.exp(-steepness * (score - midpoint))))
+
+
+def _calibrate_main(score: float) -> float:
+    """Spread the main model's score over the verdict bands.
+
+    About 95% of real photos score below 0.04 and 1-3% score above 0.5. One model alone must
+    not reach the two extreme verdicts: over half of all fakes also score near 0 (so never
+    AUTHENTIC), and a few real photos score near 1 (so never CONFIRMED_FAKE).
+    """
+    return float(np.interp(score, [0.0, 0.04, 0.5, 0.9], [0.2, 0.4, 0.7, 0.8]))
 
 
 def _map_verdict(score: float) -> str:
@@ -118,6 +130,15 @@ def _batch_face_predict(model_module) -> Any:
     return _predict_all_faces
 
 
+def _median_frame(predict) -> Any:
+    """Score up to 5 frames and keep the median, so one black or odd frame cannot decide."""
+    def _predict_frames(frames: list) -> dict:
+        picks = frames[::max(1, len(frames) // 5)][:5]
+        results = sorted((predict(f) for f in picks), key=lambda r: r["score"])
+        return results[len(results) // 2]
+    return _predict_frames
+
+
 def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str, Any]:
     """Execute all applicable pipelines in PARALLEL. Returns aggregated results.
 
@@ -155,8 +176,6 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
     # ── Build task list with safe imports ──────────────────────────────
     tasks = []
 
-    original_frame = frames[0] if frames else None
-
     # Tier 1A: Face-trained models — ONLY run on face crops
     if has_faces:
         fn = _safe_import("app.models.efficientnet")
@@ -193,10 +212,10 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
             tasks.append(("biometric", fn, all_face_images))
 
     # Tier 1B: AI Ensemble — runs on FULL image ALWAYS (even without faces)
-    if original_frame is not None:
+    if frames:
         fn = _safe_import("app.models.ai_ensemble")
         if fn:
-            tasks.append(("ai_ensemble", fn, original_frame))
+            tasks.append(("ai_ensemble", _median_frame(fn), frames))
 
     # Tier 2: Image forensics (always run on original frame)
     if frames:
@@ -237,84 +256,34 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
             tasks.append(("audio", fn, preprocess.audio_path))
 
     # ── Execute in parallel ──────────────────────────────────────────
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        futures = {
-            pool.submit(_run_pipeline, name, fn, *args): name
-            for name, fn, *args in tasks
-        }
-        for future in as_completed(futures):
-            name, result, success = future.result()
-            if success:
-                results[name] = result
-            else:
-                failed_pipelines.append(name)
-                # CRITICAL: Do NOT add failed pipelines to results.
-                # They must not participate in scoring.
+    futures = [_pool.submit(_run_pipeline, name, fn, *args) for name, fn, *args in tasks]
+    for future in as_completed(futures):
+        name, result, success = future.result()
+        if success:
+            results[name] = result
+        else:
+            failed_pipelines.append(name)
+            # CRITICAL: Do NOT add failed pipelines to results.
+            # They must not participate in scoring.
 
-    if not results.keys() & {"efficientnet", "xception", "ai_ensemble"}:
-        # The remaining heuristics score low on almost anything, so a verdict from them
-        # alone would read as "authentic". Fail the analysis instead.
-        raise RuntimeError(f"No AI detector could run, refusing to give a verdict. Failed: {failed_pipelines}")
+    if "ai_ensemble" not in results:
+        # Without the main detector the rest is close to guessing, so a verdict would mislead.
+        raise RuntimeError(f"The main AI detector could not run, refusing to give a verdict. Failed: {failed_pipelines}")
 
     # ── Weighted ensemble (only successful pipelines) ────────────────
     weighted_sum = 0.0
     weight_total = 0.0
-    dl_scores = []  # Track Tier 1 DL model scores
-
-    # Dynamic weight redistribution: if XceptionNet didn't run,
-    # boost EfficientNet + AI Ensemble to fill the gap
-    effective_weights = dict(PIPELINE_WEIGHTS)
-    if "xception" not in results:
-        xc_weight = effective_weights.pop("xception", 0.10)
-        if "efficientnet" in results:
-            effective_weights["efficientnet"] = effective_weights.get("efficientnet", 0.25) + xc_weight / 2
-        if "ai_ensemble" in results:
-            effective_weights["ai_ensemble"] = effective_weights.get("ai_ensemble", 0.25) + xc_weight / 2
-
-    # Collect all results first to enable cross-validation
-    all_results = {}
     pipeline_scores = []
-    for name, result in results.items():
-        raw_score = result.get("score", 0.0)
-        all_results[name] = raw_score
-
-    # Cross-validate DL models: when they disagree, trust the consensus
-    eff_score = all_results.get("efficientnet")  # None if not run (no face)
-    ai_ens_score = all_results.get("ai_ensemble")
-    ai_voting = results.get("ai_ensemble", {}).get("details", {}).get("voting", {})
-    ai_votes = ai_voting.get("ai_votes", 0)
-    real_votes = ai_voting.get("real_votes", 0)
 
     for name, result in results.items():
         raw_score = result.get("score", 0.0)
-        weight = effective_weights.get(name, 0.05)
+        weight = PIPELINE_WEIGHTS.get(name, 0.05)
         tier = PIPELINE_TIERS.get(name, 4)
 
-        is_dl = name in ("efficientnet", "xception", "ai_ensemble")
-
-        if is_dl:
+        if name == "ai_ensemble":
+            calibrated = _calibrate_main(raw_score)
+        elif name in ("efficientnet", "xception"):
             calibrated = raw_score
-
-            # Cross-validation: dampen EfficientNet when AI ensemble disagrees
-            if name == "efficientnet" and raw_score > 0.6 and ai_ens_score is not None:
-                if ai_ens_score <= 0.35 and real_votes >= 2:
-                    calibrated = raw_score * 0.4  # Strong dampen
-                elif ai_ens_score > 0.7 and ai_votes >= 2:
-                    calibrated = min(raw_score * 1.1, 1.0)
-
-            # Cross-validation: boost AI ensemble when EfficientNet agrees
-            if name == "ai_ensemble" and raw_score > 0.5 and eff_score is not None:
-                if eff_score > 0.6:
-                    calibrated = min(raw_score * 1.1, 1.0)
-
-            # Dynamic weight boost: when AI ensemble is highly confident,
-            # increase its effective weight so it isn't diluted by low forensic scores
-            if name == "ai_ensemble" and raw_score > 0.65:
-                ai_strategy = results.get("ai_ensemble", {}).get("details", {}).get("strategy", "")
-                if ai_strategy in ("high_conf_consensus", "high_conf_override", "majority_ai"):
-                    weight = 0.45
-
-            dl_scores.append(calibrated)
         else:
             calibrated = _sigmoid_calibrate(raw_score)
 
@@ -331,28 +300,7 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
         })
 
     # Final score (0-100)
-    weighted_avg = (weighted_sum / (weight_total + 1e-8)) * 100.0
-
-    # Agreement boost
-    high_dl = [s for s in dl_scores if s > 0.65]
-    low_dl = [s for s in dl_scores if s < 0.30]
-
-    if len(high_dl) >= 2:
-        overall = min(weighted_avg * 1.15, 100.0)
-    elif len(low_dl) >= 2:
-        overall = weighted_avg * 0.85
-    else:
-        overall = weighted_avg
-
-    # Floor score: if AI ensemble is highly confident AI, enforce minimum score
-    if ai_ens_score is not None and ai_ens_score > 0.70:
-        ai_strategy = results.get("ai_ensemble", {}).get("details", {}).get("strategy", "")
-        if ai_strategy in ("high_conf_consensus", "high_conf_override", "majority_ai"):
-            floor = ai_ens_score * 65.0
-            if overall < floor:
-                overall = floor
-
-    overall = min(max(overall, 0.0), 100.0)
+    overall = min(max(weighted_sum / weight_total * 100.0, 0.0), 100.0)
     verdict = _map_verdict(overall)
 
     total_ms = int((time.perf_counter() - t0) * 1000)

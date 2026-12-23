@@ -111,9 +111,10 @@ def _verdict_description(verdict: str, score: float) -> str:
         ),
         "LIKELY_FAKE": (
             "The submitted media exhibits multiple characteristics consistent with "
-            "AI-generated or digitally manipulated content. Strong indicators were "
-            "detected across multiple independent detection pipelines, suggesting the "
-            "media has been artificially produced or significantly altered."
+            "AI-generated or digitally manipulated content. The main AI detector reported "
+            "strong indicators, suggesting the media has been artificially produced or "
+            "significantly altered. Genuine photos are occasionally flagged too, so a "
+            "human forensic examiner should confirm this result."
         ),
         "CONFIRMED_FAKE": (
             "The submitted media exhibits overwhelming characteristics of AI-generated "
@@ -719,8 +720,8 @@ def generate_report(
                 pscore = ps.get("score", 0)
                 details = ps.get("details", {})
                 detail_str = ""
-                if "strategy" in details:
-                    detail_str = f"Fusion: {details['strategy']}"
+                if "main_model" in details:
+                    detail_str = f"Main model: {details['main_model']}"
                 elif "software_tag" in details:
                     detail_str = f"Software: {details['software_tag']}"
                 elif "tta_votes" in details:
@@ -847,14 +848,12 @@ def generate_report(
         if ai_ens:
             ai_score = ai_ens[0].get("score", 0)
             details  = ai_ens[0].get("details", {})
-            strategy = details.get("strategy", "unknown")
             voting   = details.get("voting", {})
-            elements.append(Paragraph("<b>AI Ensemble Analysis (35% weight):</b>", S["h2"]))
+            elements.append(Paragraph("<b>Main AI Detector (most of the final score):</b>", S["h2"]))
             elements.append(Paragraph(
-                f"The 3-model AI ensemble (haywoodsloan ViT, umm-maybe CLIP, "
-                f"Ateeqq SigLIP+DINOv2) produced an aggregated score of "
-                f"<b>{ai_score:.3f}</b> using the <b>{strategy}</b> fusion strategy. "
-                f"Voting: {voting.get('ai_votes', 0)} AI vote(s), "
+                f"The main detector (haywoodsloan) produced a score of <b>{ai_score:.3f}</b>. "
+                f"Two further models (umm-maybe, Ateeqq) are shown for information only "
+                f"and do not affect the score. Votes across all three: {voting.get('ai_votes', 0)} AI vote(s), "
                 f"{voting.get('real_votes', 0)} real vote(s), "
                 f"{voting.get('uncertain', 0)} uncertain.",
                 S["body"],
@@ -863,11 +862,10 @@ def generate_report(
 
         if eff:
             eff_score = eff[0].get("score", 0)
-            elements.append(Paragraph("<b>EfficientNet-B4 Analysis (25% weight):</b>", S["h2"]))
+            elements.append(Paragraph("<b>EfficientNet-B4 Analysis (minor weight):</b>", S["h2"]))
             elements.append(Paragraph(
                 f"The custom-trained EfficientNet-B4 model produced a score of "
-                f"<b>{eff_score:.3f}</b> using Test-Time Augmentation (5 variants). "
-                f"This model is the highest single-weight detector in the ensemble.",
+                f"<b>{eff_score:.3f}</b> using Test-Time Augmentation (5 variants).",
                 S["body"],
             ))
             elements.append(Spacer(1, 6))

@@ -107,7 +107,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 │  │           └─────────────────┬────────────────┘                   │    │
 │  │                             ↓                                    │    │
 │  │           ENSEMBLE SCORER  (60/40 worst-face/avg)                │    │
-│  │           Cross-validation · Outlier rejection                   │    │
+│  │           Weighted average led by the main AI model              │    │
 │  │           5-tier verdict: AUTHENTIC → CONFIRMED_FAKE             │    │
 │  │                             ↓                                    │    │
 │  │           GradCAM + ELA overlay + ISO 27037 PDF report           │    │
@@ -121,12 +121,12 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 
 ## 🔬 Detection Pipelines
 
-### Tier 1 — Deep Learning (Primary) — Combined weight: 0.62
+### Tier 1 — Deep Learning (Primary)
 
 | # | Pipeline | Model | AUC | Weight |
 |---|----------|-------|-----|--------|
 | 1 | **EfficientNet-B4** | Custom CNN fine-tuned on 42,930 images | ✅ 99.53% | 0.25 |
-| 2 | **AI Ensemble** | ViT + CLIP + SigLIP/DINOv2 (3× HuggingFace) | Smart fusion | 0.25 |
+| 2 | **AI Ensemble** | haywoodsloan sets the score; umm-maybe and Ateeqq are shown as supporting votes | — | 3.00 |
 | 3 | **XceptionNet** | Depthwise Separable CNN (8-Block Middle Flow) | Random init | 0.12 |
 
 ### Tier 2 — Image Forensics — Combined weight: 0.14
@@ -186,15 +186,21 @@ Architecture: XceptionNet
       └── Linear(2048 → 2)
 ```
 
-### AI Ensemble Smart Fusion
+### Scoring
 
-| Strategy | Trigger | Effect |
-|----------|---------|--------|
-| `high_conf_consensus` | 1 model >95%, 2+ agree AI | Boost: `85%×max + 15%×avg` |
-| `outlier_rejected` | 1 model >90%, 2 others <20% | Dampen: `70%×others_avg` |
-| `majority_ai` | 2+ models >60% | Weighted avg, floor 65% |
-| `majority_real` | 2+ models <40% | Weighted avg, cap 30% |
-| `weighted_avg` | No consensus | `Σ(score×weight)/Σ(weight)` |
+The final score is a weighted average of the pipelines that ran. The `haywoodsloan` model carries
+about 85% of it for a photo; on videos it scores 5 frames and the median counts. If it cannot run, the
+analysis fails instead of giving a verdict.
+
+| Main model score | Result on its own |
+|------------------|-------------------|
+| below 0.04 | LIKELY_AUTHENTIC |
+| 0.04 – 0.5 | SUSPICIOUS or higher |
+| above 0.5 | LIKELY_FAKE |
+
+One model alone never gives AUTHENTIC or CONFIRMED_FAKE.
+
+**Known limit:** face swaps are rarely detected, so a low score does not prove a photo is real.
 
 ---
 

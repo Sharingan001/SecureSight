@@ -1,18 +1,12 @@
 """
-SecureSight — Industry-Grade Multi-Model AI Image Detector
+SecureSight — AI Image Detector
 
-Ensembles 3 best pre-trained models from HuggingFace:
-1. haywoodsloan/ai-image-detector-dev-deploy (160K downloads, ViT-based)
-   - Best at: Real photo verification, low false positive rate
-2. umm-maybe/AI-image-detector (42K downloads, CLIP-based)
-   - Best at: Balanced detection, understanding image semantics
-3. Ateeqq/ai-vs-human-image-detector (44K downloads, SigLIP+DINOv2)
-   - Best at: Catching compressed/small AI images, highest sensitivity
-
-Scoring strategy:
-  - If ANY model is >95% confident → trust that signal (high-confidence override)
-  - If 2+ models agree (>60%) → consensus boost
-  - Otherwise → weighted average with model-specific strengths
+The score comes from haywoodsloan/ai-image-detector-dev-deploy alone. On images
+the project was not trained on, it flagged 1-3% of real photos, while the other two flagged
+25-31% and added nothing useful when combined with it. Those two are still run, but only
+shown as supporting votes:
+  - umm-maybe/AI-image-detector
+  - Ateeqq/ai-vs-human-image-detector
 """
 
 from __future__ import annotations
@@ -22,28 +16,23 @@ import cv2
 import numpy as np
 from PIL import Image
 
+_MAIN_MODEL = "haywoodsloan"
 _models: dict = {}
 _model_configs = {
     "haywoodsloan": {
         "repo": "haywoodsloan/ai-image-detector-dev-deploy",
         "fake_label": "artificial",
         "real_label": "real",
-        "weight": 0.30,
-        "strength": "real_verification",  # Best at confirming real
     },
     "umm_maybe": {
         "repo": "umm-maybe/AI-image-detector",
         "fake_label": "artificial",
         "real_label": "human",
-        "weight": 0.30,
-        "strength": "balanced",
     },
     "ateeqq": {
         "repo": "Ateeqq/ai-vs-human-image-detector",
         "fake_label": "ai",
         "real_label": "hum",
-        "weight": 0.40,  # Highest weight — most sensitive, catches compressed AI
-        "strength": "ai_sensitivity",
     },
 }
 
@@ -58,9 +47,8 @@ def _get_device() -> int:
 
 
 def _load_models():
-    """Load all 3 detection models (cached after first call)."""
-    global _models
-    if _models:
+    """Load all 3 detection models. Retried until the main model is available."""
+    if _MAIN_MODEL in _models:
         return _models
 
     from transformers import pipeline as hf_pipeline
@@ -69,6 +57,8 @@ def _load_models():
     device_label = "GPU" if device == 0 else "CPU"
 
     for name, cfg in _model_configs.items():
+        if name in _models:
+            continue
         try:
             pipe = hf_pipeline(
                 "image-classification",
@@ -85,13 +75,7 @@ def _load_models():
 
 def predict(image_input) -> dict:
     """
-    Industry-grade AI detection using 3-model ensemble with smart fusion.
-
-    Strategy:
-      1. Run all 3 models
-      2. If any model >95% confident → high-confidence override
-      3. If 2+ models agree (>60%) → consensus-boosted average
-      4. Else → weighted average
+    Score an image with the main model; the other two only add supporting votes.
 
     Args:
         image_input: BGR numpy array (from cv2) or PIL Image
@@ -114,8 +98,8 @@ def predict(image_input) -> dict:
         pil_img = pil_img.convert("RGB")
 
     models = _load_models()
-    if not models:
-        return {"score": 0.0, "execution_ms": 0, "details": {"error": "No models loaded"}}
+    if _MAIN_MODEL not in models:
+        return {"score": 0.0, "execution_ms": 0, "details": {"error": "Main model not loaded"}}
 
     # ── Run each model ──────────────────────────────────────────────
     model_scores = {}
@@ -132,99 +116,28 @@ def predict(image_input) -> dict:
             model_details[name] = {
                 "ai_score": fake_score,
                 "raw": scores,
-                "weight": cfg["weight"],
-                "strength": cfg["strength"],
             }
         except Exception as e:
             model_details[name] = {"error": str(e)}
 
-    if not model_scores:
+    if _MAIN_MODEL not in model_scores:
         ms = int((time.perf_counter() - t0) * 1000)
-        return {"score": 0.0, "execution_ms": ms, "details": {"error": "All models failed"}}
+        return {"score": 0.0, "execution_ms": ms, "details": {"error": "Main model failed"}}
 
-    # ── Smart fusion strategy ───────────────────────────────────────
     scores_list = list(model_scores.values())
-
-    # Strategy 1: High-confidence override
-    # If ANY model is >95% confident, it's a very strong signal
-    max_score = max(scores_list)
-    max_model = max(model_scores, key=model_scores.get)
-    min_score = min(scores_list)
-    min_model = min(model_scores, key=model_scores.get)
 
     # Count votes
     ai_votes = sum(1 for s in scores_list if s > 0.60)
     real_votes = sum(1 for s in scores_list if s < 0.40)
     uncertain = sum(1 for s in scores_list if 0.40 <= s <= 0.60)
 
-    strategy_used = "weighted_avg"
-
-    if max_score > 0.95 and ai_votes >= 2:
-        # Very high confidence + majority agree → strong AI signal
-        ensemble_score = max_score * 0.85 + sum(scores_list) / len(scores_list) * 0.15
-        strategy_used = "high_conf_consensus"
-
-    elif max_score > 0.90 and ai_votes == 1 and real_votes >= 2:
-        # OUTLIER REJECTION: One model says AI but both others strongly say real
-        # Check if the disagreeing models are very confident it's real
-        other_scores = [s for n, s in model_scores.items() if n != max_model]
-        others_confident_real = all(s < 0.20 for s in other_scores)
-
-        if others_confident_real:
-            # Strong outlier — the high-confidence model is a false positive
-            # Use the majority opinion (real) with slight uncertainty
-            avg_others = sum(other_scores) / len(other_scores)
-            ensemble_score = avg_others * 0.7 + max_score * 0.10  # Mostly trust majority
-            strategy_used = "outlier_rejected"
-        else:
-            # Others aren't that confident it's real — partial override
-            avg = sum(scores_list) / len(scores_list)
-            ensemble_score = max_score * 0.45 + avg * 0.55
-            strategy_used = "high_conf_contested"
-
-    elif max_score > 0.95 and ai_votes == 1:
-        # One model extremely confident, others uncertain
-        avg = sum(scores_list) / len(scores_list)
-        ensemble_score = max_score * 0.50 + avg * 0.50
-        strategy_used = "high_conf_override"
-
-    elif ai_votes >= 2:
-        # Majority says AI → boost
-        weighted = sum(
-            model_scores[n] * _model_configs[n]["weight"]
-            for n in model_scores
-        ) / sum(_model_configs[n]["weight"] for n in model_scores)
-        ensemble_score = max(weighted, 0.65)  # Floor at 65% if 2+ agree
-        strategy_used = "majority_ai"
-
-    elif real_votes >= 2:
-        # Majority says real → dampen
-        weighted = sum(
-            model_scores[n] * _model_configs[n]["weight"]
-            for n in model_scores
-        ) / sum(_model_configs[n]["weight"] for n in model_scores)
-        ensemble_score = min(weighted, 0.30)  # Cap at 30% if 2+ agree real
-        strategy_used = "majority_real"
-
-    else:
-        # No clear consensus → weighted average
-        weighted = sum(
-            model_scores[n] * _model_configs[n]["weight"]
-            for n in model_scores
-        ) / sum(_model_configs[n]["weight"] for n in model_scores)
-        ensemble_score = weighted
-        strategy_used = "weighted_avg"
-
-    ensemble_score = float(np.clip(ensemble_score, 0.0, 1.0))
-
     ms = int((time.perf_counter() - t0) * 1000)
 
     return {
-        "score": ensemble_score,
+        "score": float(model_scores[_MAIN_MODEL]),
         "execution_ms": ms,
         "details": {
-            "model": "3-model-ensemble",
-            "strategy": strategy_used,
+            "main_model": _MAIN_MODEL,
             "models": model_details,
             "voting": {
                 "ai_votes": ai_votes,
