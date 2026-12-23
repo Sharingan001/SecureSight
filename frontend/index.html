@@ -61,6 +61,7 @@
             <button class="nav-item" data-view="results">Results</button>
             <button class="nav-item" data-view="forensic">Forensics</button>
             <button class="nav-item" data-view="history">History</button>
+            <button class="nav-item" data-view="cases">Cases</button>
         </nav>
         <div class="header-actions">
             <div class="status-indicator">
@@ -97,7 +98,7 @@
                 <!-- Upload Box -->
                 <div class="upload-area">
                     <div class="upload-box" id="uploadBox">
-                        <input type="file" id="fileInput" accept="image/*,video/*">
+                        <input type="file" id="fileInput" accept="image/*,video/*" multiple>
                         <div class="upload-visual">
                             <div class="upload-ring">
                                 <svg viewBox="0 0 24 24">
@@ -105,8 +106,8 @@
                                 </svg>
                             </div>
                         </div>
-                        <div class="upload-title">Drop media file or click to browse</div>
-                        <div class="upload-hint">Images and videos up to 500 MB</div>
+                        <div class="upload-title">Drop media files or click to browse</div>
+                        <div class="upload-hint">Images and videos up to 500 MB each</div>
                         <div class="upload-formats">
                             <span class="format-tag">JPEG</span>
                             <span class="format-tag">PNG</span>
@@ -181,12 +182,13 @@
                                 </svg>
                                 <div class="gauge-center">
                                     <div class="gauge-number" id="gaugeNum">—</div>
-                                    <div class="gauge-caption">Confidence</div>
+                                    <div class="gauge-caption">0 real · 100 fake</div>
                                 </div>
                             </div>
                             <div id="verdictPill" class="verdict-pill">—</div>
+                            <div id="resultNotes" class="result-notes"></div>
                             <span id="cachedBadge" style="display:none;align-items:center;gap:6px;margin-top:8px;padding:4px 12px;border-radius:20px;background:rgba(99,102,241,0.15);border:1px solid rgba(99,102,241,0.4);color:#a5b4fc;font-size:0.78rem;font-weight:600;letter-spacing:0.03em;">
-                                ⚡ Cached Result — No GPU re-used
+                                ⚡ Same file analysed before: earlier result shown
                             </span>
                         </div>
 
@@ -207,6 +209,10 @@
                         <div class="gap-row">
                             <button class="btn btn-accent btn-block" id="btnReport">📄 Download PDF Report</button>
                             <button class="btn btn-ghost btn-block" id="btnCustody">🔗 View Chain of Custody</button>
+                            <select class="field" id="casePicker" aria-label="Add this result to a case">
+                                <option value="">📁 Add to case…</option>
+                            </select>
+                            <button class="btn btn-ghost btn-block btn-danger" id="btnDelete">🗑️ Delete Analysis</button>
                         </div>
                     </div>
 
@@ -278,6 +284,17 @@
                                 <div class="icon">📜</div> Analysis History
                             </div>
                         </div>
+                        <div class="toolbar">
+                            <input class="field" type="search" id="historySearch" placeholder="Search filename or evidence ID" aria-label="Search history">
+                            <select class="field" id="historyVerdict" aria-label="Filter by verdict">
+                                <option value="">All verdicts</option>
+                                <option value="CONFIRMED_FAKE">Confirmed fake</option>
+                                <option value="LIKELY_FAKE">Likely fake</option>
+                                <option value="SUSPICIOUS">Suspicious</option>
+                                <option value="LIKELY_AUTHENTIC">Likely authentic</option>
+                                <option value="AUTHENTIC">Authentic</option>
+                            </select>
+                        </div>
                         <div class="table-wrap">
                             <table class="data-table">
                                 <thead>
@@ -298,6 +315,62 @@
                                 </tbody>
                             </table>
                         </div>
+                        <div class="toolbar">
+                            <button class="btn btn-ghost" id="historyPrev" disabled>← Newer</button>
+                            <span class="text-muted" id="historyInfo" aria-live="polite"></span>
+                            <button class="btn btn-ghost" id="historyNext" disabled>Older →</button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ═══ CASES VIEW ═══ -->
+            <section id="v-cases" class="view">
+                <div style="padding:2.5rem 0;" class="gap-row">
+                    <div class="card">
+                        <div class="card-head">
+                            <div class="card-title">
+                                <div class="icon">📁</div> Cases
+                            </div>
+                        </div>
+                        <form class="toolbar" id="caseForm">
+                            <input class="field" name="name" placeholder="New case name" aria-label="New case name" required maxlength="255">
+                            <input class="field" name="reference" placeholder="Reference (optional)" aria-label="Reference" maxlength="100">
+                            <button class="btn btn-accent">Create case</button>
+                        </form>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr><th>Name</th><th>Reference</th><th>Status</th><th>Evidence</th><th>Created</th></tr>
+                                </thead>
+                                <tbody id="caseTbody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="card" id="caseDetail" hidden>
+                        <div class="card-head">
+                            <div class="card-title" id="caseTitle"></div>
+                            <select class="field" id="caseStatus" aria-label="Case status">
+                                <option value="open">Open</option>
+                                <option value="in_progress">In progress</option>
+                                <option value="review">Review</option>
+                                <option value="closed">Closed</option>
+                            </select>
+                        </div>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr><th>Evidence ID</th><th>Filename</th><th>Type</th><th>Score</th><th>Verdict</th><th>Status</th><th>Date</th></tr>
+                                </thead>
+                                <tbody id="caseEvidence"></tbody>
+                            </table>
+                        </div>
+                        <form class="toolbar" id="noteForm">
+                            <input class="field" name="content" placeholder="Add a note" aria-label="Add a note" required>
+                            <button class="btn btn-ghost">Save note</button>
+                        </form>
+                        <div class="timeline" id="caseNotes"></div>
                     </div>
                 </div>
             </section>

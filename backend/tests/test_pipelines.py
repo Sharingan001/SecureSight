@@ -99,7 +99,7 @@ class TestChainOfCustody:
         parts = eid.split("-")
         assert len(parts) == 3
         assert len(parts[1]) == 8  # YYYYMMDD
-        assert len(parts[2]) == 4  # random hex
+        assert len(parts[2]) == 12  # random hex
 
     def test_custody_entry_structure(self):
         from app.forensic.chain_of_custody import create_custody_entry

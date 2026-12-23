@@ -20,6 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Local files eligible for deletion after this many hours
 _LOCAL_RETENTION_HOURS: int = 24
+_STUCK_HOURS: int = 6
 
 
 def _safe_to_remove(folder: Path) -> bool:
@@ -50,6 +51,35 @@ def _safe_to_remove(folder: Path) -> bool:
         for f in folder.rglob("*")
         if f.is_file() and f.suffix != ".wav"  # audio track extracted from a video; can be made again
     )
+
+
+@celery_app.task(name="app.tasks.maintenance.fail_stuck_analyses")
+def fail_stuck_analyses() -> int:
+    """Mark analyses as failed when their worker died, so the file can be uploaded again.
+
+    shortcut: judged by age only. If the queue ever takes over 6 hours, raise the limit; an
+    analysis that still finishes later is saved as completed anyway.
+    """
+    from app.db.models import Analysis, CustodyLog
+    from app.tasks.analysis import SyncSession
+
+    with SyncSession() as db:
+        stuck = db.execute(
+            select(Analysis)
+            .where(Analysis.status.in_(("pending", "processing")),
+                   Analysis.created_at < datetime.now(timezone.utc) - timedelta(hours=_STUCK_HOURS))
+            .with_for_update(skip_locked=True)
+        ).scalars().all()
+        for analysis in stuck:
+            analysis.status = "failed"
+            db.add(CustodyLog(
+                analysis_id=analysis.id, action="analysis_failed", actor="system",
+                details=f"No result after {_STUCK_HOURS} hours: the worker stopped", file_hash=analysis.sha256,
+            ))
+        db.commit()
+    if stuck:
+        logger.error(f"{len(stuck)} stuck analyses marked as failed")
+    return len(stuck)
 
 
 @celery_app.task(name="app.tasks.maintenance.cleanup_local_files", bind=False)

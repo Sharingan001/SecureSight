@@ -27,7 +27,7 @@ from app.deps import require_min_role, limiter
 from app.forensic.chain_of_custody import generate_evidence_id
 from app.schemas import (
     AnalysisResponse, AnalysisSummary, HealthResponse, HistoryResponse,
-    PipelineScore, AnalysisStatus, MediaType,
+    PipelineScore, AnalysisStatus, MediaType, Verdict,
 )
 from app.security import compute_file_hash, sanitize_filename
 from app.storage import evidence_object, heatmap_object, report_object, restore_if_missing
@@ -186,6 +186,7 @@ def _build_analysis_response(
             for h in heatmaps
         ],
         exif_data=analysis.exif_data,
+        failed_pipelines=analysis.failed_pipelines or [],
         report_url=f"/api/v1/results/{analysis.uid}/report" if analysis.report_path else None,
         created_at=analysis.created_at,
         completed_at=analysis.completed_at,
@@ -220,7 +221,7 @@ async def analyze(
     # Save uploaded file with STREAMING (don't buffer into RAM)
     evidence_id = generate_evidence_id(settings.EVIDENCE_ID_PREFIX)
     upload_dir = settings.UPLOAD_DIR / evidence_id
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    upload_dir.mkdir(parents=True)  # fails rather than mix two people's evidence in one folder
     file_path = str(upload_dir / safe_filename)
 
     # Verify resolved path is inside upload_dir (belt + suspenders)
@@ -581,10 +582,14 @@ async def get_history(
     request: Request,
     page: int = Query(1, ge=1),
     per_page: int = Query(20, ge=1, le=100),
+    q: str = Query("", max_length=255, description="Part of the filename or evidence ID"),
+    verdict: Verdict | None = None,
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
-    total, items = await crud.get_user_analyses(db, user_id=current_user.id, page=page, per_page=per_page)
+    total, items = await crud.get_user_analyses(
+        db, user_id=current_user.id, page=page, per_page=per_page, search=q, verdict=verdict and verdict.value
+    )
 
     return HistoryResponse(
         total=total, page=page, per_page=per_page,

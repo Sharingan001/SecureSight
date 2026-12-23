@@ -6,11 +6,11 @@ from datetime import datetime, timezone
 
 
 def generate_evidence_id(prefix: str = "EV") -> str:
-    """Generate unique evidence ID: EV-YYYYMMDD-XXXX."""
+    """Generate unique evidence ID: EV-YYYYMMDD-XXXXXXXXXXXX. Files are stored under it, so it must never repeat."""
     import uuid
     now = datetime.now(timezone.utc)
     date_str = now.strftime("%Y%m%d")
-    short_id = uuid.uuid4().hex[:4].upper()
+    short_id = uuid.uuid4().hex[:12].upper()
     return f"{prefix}-{date_str}-{short_id}"
 
 

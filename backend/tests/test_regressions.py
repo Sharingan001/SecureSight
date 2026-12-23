@@ -83,29 +83,22 @@ def test_main_model_decides_the_verdict(monkeypatch):
     assert _run_ensemble(monkeypatch, {**others(1.0), **MAIN_FAKE})["verdict"] == "LIKELY_FAKE"
 
 
-def test_supporting_models_cannot_outvote_the_main_one(monkeypatch):
-    from app.models import ai_ensemble
-    model = lambda label, score: lambda img: [{"label": label, "score": score}]
-    monkeypatch.setattr(ai_ensemble, "_models", {"haywoodsloan": model("artificial", 0.003),
-                                                 "umm_maybe": model("artificial", 0.9), "ateeqq": model("ai", 0.999)})
-    result = ai_ensemble.predict(np.zeros((64, 64, 3), np.uint8))
-    assert result["score"] == 0.003
-    assert result["details"]["voting"]["ai_votes"] == 2
-
-
 def test_main_model_is_loaded_again_after_a_failure(monkeypatch):
     from app.models import ai_ensemble
     calls = []
+
     def flaky(task, model, device):
         calls.append(model)
         if len(calls) == 1:
             raise OSError("network")
-        return model
-    monkeypatch.setattr(ai_ensemble, "_models", {})
+        return lambda img: [{"label": "artificial", "score": 0.7}, {"label": "real", "score": 0.3}]
+    monkeypatch.setattr(ai_ensemble, "_model", None)
     monkeypatch.setitem(sys.modules, "transformers", types.SimpleNamespace(pipeline=flaky))
-    assert "haywoodsloan" not in ai_ensemble._load_models()
-    assert "haywoodsloan" in ai_ensemble._load_models()
-    assert len(calls) == 4  # the two that loaded the first time are not loaded again
+    image = np.zeros((64, 64, 3), np.uint8)
+    assert ai_ensemble.predict(image)["details"]["error"]
+    assert ai_ensemble.predict(image)["score"] == 0.7
+    ai_ensemble.predict(image)
+    assert len(calls) == 2  # loaded once, then reused
 
 
 def test_black_opening_frame_does_not_decide_a_video():
@@ -433,3 +426,90 @@ def test_audit_log_is_written_for_requests_that_save(client):
         client.post("/api/v1/cases", json={"name": "Case"})
         db.rollback()
         assert db.query(AuditLog).filter_by(endpoint="/api/v1/cases", method="POST").count() == before + 1
+
+
+# ── Improvements phase ─────────────────────────────────────────────────
+
+def test_redis_outage_is_not_retried_on_every_request(monkeypatch):
+    import redis
+    from app import token_blocklist
+    tries = []
+
+    def down(*args, **kwargs):
+        tries.append(1)
+        raise ConnectionError
+    monkeypatch.setattr(redis, "from_url", down)
+    monkeypatch.setattr(token_blocklist, "_redis_client", None)
+    monkeypatch.setattr(token_blocklist, "_retry_at", 0.0)
+    assert not any(token_blocklist.is_token_blocked("x") for _ in range(5))
+    assert len(tries) == 1
+    monkeypatch.setattr(token_blocklist, "_retry_at", 0.0)  # 10 seconds later
+    token_blocklist.is_token_blocked("x")
+    assert len(tries) == 2
+
+
+def test_stuck_analysis_is_failed_and_can_be_uploaded_again(client):
+    from datetime import datetime, timedelta, timezone
+    from app.db.models import Analysis
+    from app.tasks.maintenance import fail_stuck_analyses
+    png = cv2.imencode(".png", np.random.randint(0, 255, (16, 16, 3), np.uint8))[1].tobytes()
+    stuck, running = _upload(client, png).json()["analysis_id"], _upload(client).json()["analysis_id"]
+    with tasks.SyncSession() as db:
+        db.query(Analysis).filter_by(uid=stuck).one().created_at = datetime.now(timezone.utc) - timedelta(hours=7)
+        db.commit()
+    assert fail_stuck_analyses() == 1
+    assert client.get(f"/api/v1/results/{stuck}").json()["status"] == "failed"
+    assert client.get(f"/api/v1/results/{running}").json()["status"] == "processing"
+    assert _upload(client, png).json()["analysis_id"] != stuck
+
+
+def test_history_can_be_searched(client):
+    from app.db.models import Analysis
+    ids = [_upload(client).json()["analysis_id"] for _ in range(3)]
+    with tasks.SyncSession() as db:
+        for uid, name, verdict in zip(ids, ("Passport_100%.png", "holiday.png", "passport2.png"), ("LIKELY_FAKE", "LIKELY_FAKE", None)):
+            row = db.query(Analysis).filter_by(uid=uid).one()
+            row.filename, row.verdict = name, verdict
+        db.commit()
+    find = lambda **p: {a["filename"] for a in client.get("/api/v1/history", params=p).json()["analyses"]}
+    assert find(q="PASSPORT") == {"Passport_100%.png", "passport2.png"}
+    assert find(q="0%") == {"Passport_100%.png"}  # % is text, not a wildcard
+    assert find(q="passport", verdict="LIKELY_FAKE") == {"Passport_100%.png"}
+    assert client.get("/api/v1/history", params={"q": "passport", "per_page": 1}).json()["total"] == 2
+
+
+def test_case_lists_its_evidence_once_and_only_to_its_owner(client):
+    case_id = client.post("/api/v1/cases", json={"name": "Case"}).json()["case_id"]
+    kept, deleted = (_upload(client).json()["analysis_id"] for _ in range(2))
+    for uid in (kept, kept, deleted):
+        assert client.post(f"/api/v1/cases/{case_id}/evidence", json={"analysis_id": uid}).status_code == 201
+    assert client.get(f"/api/v1/cases/{case_id}").json()["evidence_count"] == 2
+    client.delete(f"/api/v1/results/{deleted}")
+    assert [a["analysis_id"] for a in client.get(f"/api/v1/cases/{case_id}/evidence").json()] == [kept]
+    assert client.get(f"/api/v1/cases/{case_id}/evidence", headers=_new_user(client)).status_code == 403
+    assert client.post("/api/v1/cases", json={"name": "x" * 256}).status_code == 422
+
+
+def test_results_name_the_detectors_that_could_not_run(client):
+    from app.db.models import Analysis
+    uid = _upload(client).json()["analysis_id"]
+    assert client.get(f"/api/v1/results/{uid}").json()["failed_pipelines"] == []
+    with tasks.SyncSession() as db:
+        db.query(Analysis).filter_by(uid=uid).one().failed_pipelines = ["biometric"]
+        db.commit()
+    assert client.get(f"/api/v1/results/{uid}").json()["failed_pipelines"] == ["biometric"]
+
+
+def test_repeated_evidence_id_never_overwrites_a_file(client, monkeypatch):
+    from app.api import routes
+    from app.forensic.chain_of_custody import generate_evidence_id
+    ids = {generate_evidence_id() for _ in range(5000)}
+    assert len(ids) == 5000 and max(map(len, ids)) <= 30  # the column holds 30
+
+    same = ids.pop()
+    monkeypatch.setattr(routes, "generate_evidence_id", lambda prefix: same)
+    first = _upload(client).json()["analysis_id"]
+    before = client.get(f"/api/v1/results/{first}/original").content
+    browser = TestClient(client.app, raise_server_exceptions=False, headers=_new_user(client))
+    assert _upload(browser).status_code == 500
+    assert client.get(f"/api/v1/results/{first}/original").content == before

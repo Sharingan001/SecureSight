@@ -117,7 +117,7 @@ class Analysis(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     uid: Mapped[str] = mapped_column(String(32), default=_uuid, unique=True, index=True)
-    evidence_id: Mapped[str] = mapped_column(String(30), index=True)  # EV-YYYYMMDD-XXXX
+    evidence_id: Mapped[str] = mapped_column(String(30), index=True)  # EV-YYYYMMDD-XXXXXXXXXXXX
     user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
     filename: Mapped[str] = mapped_column(String(255))
     media_type: Mapped[str] = mapped_column(String(10))  # image / video
@@ -131,6 +131,7 @@ class Analysis(Base):
     storage_path: Mapped[str] = mapped_column(String(500), default="")
     report_path: Mapped[Optional[str]] = mapped_column(String(500), nullable=True)
     exif_data: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    failed_pipelines: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # NULL: not recorded
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 

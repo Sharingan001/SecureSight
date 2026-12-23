@@ -35,5 +35,10 @@ celery_app.conf.update(
             "schedule": crontab(minute=0),  # Every hour on the hour
             "options": {"expires": 3600},   # Skip if still pending after 1 hour
         },
+        "fail-stuck-analyses-hourly": {
+            "task": "app.tasks.maintenance.fail_stuck_analyses",
+            "schedule": crontab(minute=30),
+            "options": {"expires": 3600},
+        },
     },
 )

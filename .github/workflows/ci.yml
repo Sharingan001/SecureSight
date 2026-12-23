@@ -25,11 +25,11 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: backend/requirements.txt
+          cache-dependency-path: backend/*.txt
       - name: Install (CPU build of torch)
         run: |
           pip install $(grep -E '^torch(vision)?==' backend/requirements.txt) --index-url https://download.pytorch.org/whl/cpu
-          pip install -r backend/requirements.txt
+          pip install -r backend/requirements.txt -c backend/constraints.txt
           pip install --no-deps facenet-pytorch==2.6.0
       - name: Tests
         run: python -m pytest tests -q
@@ -56,11 +56,17 @@ jobs:
           docker compose up -d --build
       - name: Database and queue are ready
         run: curl --fail --silent --show-error --retry 30 --retry-delay 4 --retry-all-errors http://localhost:8000/api/v1/ready
-      - name: Storage and worker answer, and the worker can write
+      - name: A real photo goes through
+        run: python3 scripts/smoke_test.py http://localhost:8000 image.jpg --keep
+      - name: Its evidence and report are in storage
         run: |
-          docker compose exec -T api python -c "from app.storage import ensure_bucket; ensure_bucket()"
-          docker compose exec -T worker sh -c 'touch /models/x /tmp/securesight/uploads/x /tmp/securesight/outputs/x'
-          docker compose exec -T worker celery -A app.tasks.celery_app:celery_app inspect ping --timeout 30
+          docker compose exec -T api python -c "
+          from app.storage import _get_client
+          names = [o.object_name for o in _get_client().list_objects('securesight', recursive=True)]
+          print(names)
+          assert {n.split('/')[0] for n in names} >= {'evidence', 'reports', 'heatmaps'}"
+      - name: The scheduler is running
+        run: docker compose ps --status running --services | grep -x beat
       - name: Logs
         if: failure()
         run: docker compose ps -a; docker compose logs --tail 80

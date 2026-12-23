@@ -5,10 +5,19 @@ This prevents Celery workers from crashing if Redis is unavailable at startup.
 """
 
 import logging
+import time
 
 logger = logging.getLogger(__name__)
 
 _redis_client = None
+_retry_at = 0.0  # after a failure, do not try again before this time
+
+
+def _mark_down() -> None:
+    """Every signed-in request asks Redis, and each failed try blocks for seconds."""
+    global _redis_client, _retry_at
+    _redis_client = None
+    _retry_at = time.monotonic() + 10
 
 
 def _get_redis():
@@ -16,6 +25,8 @@ def _get_redis():
     global _redis_client
     if _redis_client is not None:
         return _redis_client
+    if time.monotonic() < _retry_at:
+        return None
     try:
         import redis
         from app.config import settings
@@ -29,7 +40,7 @@ def _get_redis():
         _redis_client.ping()
     except Exception as e:
         logger.warning(f"Token blocklist Redis unavailable: {e}. Revocation disabled.")
-        _redis_client = None
+        _mark_down()
     return _redis_client
 
 
@@ -42,6 +53,7 @@ def block_token(jti: str, expires_in_seconds: int) -> None:
         client.setex(f"blocklist:{jti}", max(1, expires_in_seconds), "revoked")
     except Exception as e:
         logger.error(f"Failed to block token {jti}: {e}")
+        _mark_down()
 
 
 def is_token_blocked(jti: str) -> bool:
@@ -53,4 +65,5 @@ def is_token_blocked(jti: str) -> bool:
         return client.exists(f"blocklist:{jti}") == 1
     except Exception as e:
         logger.error(f"Failed to check token {jti} against blocklist: {e}")
+        _mark_down()
         return False

@@ -104,6 +104,7 @@ class AnalysisResponse(BaseModel):
     pipeline_scores: list[PipelineScore] = []
     heatmap_urls: list[str] = []
     exif_data: dict[str, Any] | None = None
+    failed_pipelines: list[str] = []  # detectors that could not run and were left out of the score
     report_url: str | None = None
     created_at: datetime
     completed_at: datetime | None = None
@@ -131,15 +132,15 @@ class HistoryResponse(BaseModel):
 # ── Case Management ───────────────────────────────────────────────────
 
 class CaseCreate(BaseModel):
-    name: str
-    reference: str = ""
+    name: str = Field(min_length=1, max_length=255)
+    reference: str = Field("", max_length=100)
     description: str = ""
     priority: str = "medium"
     classification: str = "unclassified"
 
 
 class CaseUpdate(BaseModel):
-    name: str | None = None
+    name: str | None = Field(None, min_length=1, max_length=255)
     status: CaseStatus | None = None
     priority: str | None = None
     description: str | None = None
@@ -158,7 +159,7 @@ class CaseResponse(BaseModel):
 
 
 class CaseNoteCreate(BaseModel):
-    content: str
+    content: str = Field(min_length=1)
 
 
 class CaseNoteResponse(BaseModel):

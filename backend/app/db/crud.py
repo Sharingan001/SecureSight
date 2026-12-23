@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import select, func
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import (
@@ -105,9 +105,16 @@ async def delete_analysis(db: AsyncSession, analysis: Analysis) -> None:
     await db.flush()  # Stage the change; get_db() commits on exit
 
 
-async def get_user_analyses(db: AsyncSession, user_id: int, page: int = 1, per_page: int = 20):
+async def get_user_analyses(
+    db: AsyncSession, user_id: int, page: int = 1, per_page: int = 20, search: str = "", verdict: str | None = None
+):
     offset = (page - 1) * per_page
-    visible = (Analysis.user_id == user_id, Analysis.status != "deleted")
+    visible = [Analysis.user_id == user_id, Analysis.status != "deleted"]
+    if search:
+        visible.append(or_(Analysis.filename.icontains(search, autoescape=True),
+                           Analysis.evidence_id.icontains(search, autoescape=True)))
+    if verdict:
+        visible.append(Analysis.verdict == verdict)
     count_q = select(func.count()).select_from(Analysis).where(*visible)
     total = (await db.execute(count_q)).scalar() or 0
 
@@ -175,7 +182,21 @@ async def get_all_cases(db: AsyncSession, page: int = 1, per_page: int = 50) -> 
     return list(result.scalars().all())
 
 
+async def get_case_analyses(db: AsyncSession, case_id: int) -> list[Analysis]:
+    """The analyses linked to a case, without deleted ones."""
+    linked = select(CaseEvidence.analysis_id).where(CaseEvidence.case_id == case_id)
+    result = await db.execute(
+        select(Analysis).where(Analysis.id.in_(linked), Analysis.status != "deleted").order_by(Analysis.created_at.desc())
+    )
+    return list(result.scalars().all())
+
+
 async def add_evidence_to_case(db: AsyncSession, case_id: int, analysis_id: int, user_id: int) -> CaseEvidence:
+    existing = await db.execute(
+        select(CaseEvidence).where(CaseEvidence.case_id == case_id, CaseEvidence.analysis_id == analysis_id)
+    )
+    if ev := existing.scalars().first():
+        return ev
     ev = CaseEvidence(case_id=case_id, analysis_id=analysis_id, added_by=user_id)
     db.add(ev)
     await db.flush()

@@ -27,6 +27,7 @@ from __future__ import annotations
 import os
 from datetime import datetime, timezone
 from typing import Any
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
@@ -585,7 +586,7 @@ def generate_report(
 
     tiers = [
         ["Tier",                     "Pipelines",                                           "Focus Area"],
-        ["Tier 1 — Deep Learning",   "EfficientNet-B4, AI Ensemble (ViT+CLIP+SigLIP), XceptionNet, Audio, LipSync",
+        ["Tier 1 — Deep Learning",   "EfficientNet-B4, Main AI Detector, XceptionNet,\nAudio, LipSync",
                                      "Neural network-based classification"],
         ["Tier 2 — Image Forensics", "ELA, Copy-Move, JPEG Ghost, EXIF Metadata",
                                      "Pixel-level manipulation detection"],
@@ -594,7 +595,7 @@ def generate_report(
         ["Tier 4 — Advanced",        "Frequency Domain, Biometric Face Mesh, Temporal",
                                      "Spectral, geometric & temporal anomalies"],
     ]
-    tier_table = Table(tiers, colWidths=[42 * mm, 80 * mm, 48 * mm])
+    tier_table = Table(tiers, colWidths=[42 * mm, 70 * mm, 58 * mm])
     tier_table.setStyle(_table_style())
     elements.append(KeepTogether([tier_table]))
 
@@ -654,7 +655,7 @@ def generate_report(
                 str(i),
                 str(entry.get("timestamp", ""))[:19],
                 entry.get("action", "").replace("_", " ").title(),
-                entry.get("actor", ""),
+                Paragraph(escape(entry.get("actor", "")), ParagraphStyle("", parent=S["body"], fontSize=8, leading=10, alignment=TA_LEFT)),
                 Paragraph(f'<font face="Courier" size=7>{hash_display}</font>', S["body"]),
             ])
         coc_table = Table(coc_data, colWidths=[8 * mm, 36 * mm, 44 * mm, 52 * mm, 30 * mm])
@@ -848,15 +849,9 @@ def generate_report(
 
         if ai_ens:
             ai_score = ai_ens[0].get("score", 0)
-            details  = ai_ens[0].get("details", {})
-            voting   = details.get("voting", {})
             elements.append(Paragraph("<b>Main AI Detector (most of the final score):</b>", S["h2"]))
             elements.append(Paragraph(
-                f"The main detector (haywoodsloan) produced a score of <b>{ai_score:.3f}</b>. "
-                f"Two further models (umm-maybe, Ateeqq) are shown for information only "
-                f"and do not affect the score. Votes across all three: {voting.get('ai_votes', 0)} AI vote(s), "
-                f"{voting.get('real_votes', 0)} real vote(s), "
-                f"{voting.get('uncertain', 0)} uncertain.",
+                f"The main detector (haywoodsloan) produced a score of <b>{ai_score:.3f}</b>.",
                 S["body"],
             ))
             elements.append(Spacer(1, 6))
@@ -905,7 +900,7 @@ def generate_report(
         "it indicates no detectable manipulation was found using current methods.",
         "A CONFIRMED FAKE verdict is a strong indicator but not conclusive proof; "
         "certain legitimate image processing may trigger false positives.",
-        "The AI ensemble models are pre-trained on publicly available datasets and may "
+        "The main AI detector is pre-trained on publicly available datasets and may "
         "have biases for specific content types or generation methods.",
         "Video analysis accuracy depends on sampling rate; subtle per-frame "
         "manipulations in undersampled segments may be missed.",
@@ -1026,18 +1021,14 @@ def generate_report(
     _mbh = ParagraphStyle("mbh", parent=_mb, fontName="Helvetica-Bold", textColor=colors.white)
     glossary_raw = [
         ["AUC",        "Area Under the ROC Curve — measures model discrimination (0.5 = random, 1.0 = perfect)"],
-        ["CLIP",       "Contrastive Language–Image Pre-training — multimodal AI model by OpenAI"],
         ["Deepfake",   "AI-generated or AI-manipulated media designed to mimic authentic content"],
-        ["DINOv2",     "Self-supervised vision transformer by Meta — used in SigLIP ensemble model"],
         ["ELA",        "Error Level Analysis — detects manipulation by comparing JPEG compression artefacts"],
         ["EfficientNet","CNN architecture trained on face crops to classify as real or AI-generated"],
         ["EXIF",       "Exchangeable Image File Format — metadata embedded by cameras and editing software"],
         ["GAN",        "Generative Adversarial Network — AI architecture that generates synthetic images"],
         ["GradCAM",    "Gradient-weighted Class Activation Mapping — neural network explainability method"],
         ["SHA-256/512","Secure Hash Algorithm — cryptographic hash functions for data integrity verification"],
-        ["SigLIP",     "Sigmoid Loss for Language-Image Pre-Training — Google/Meta vision-language model"],
         ["TTA",        "Test-Time Augmentation — multiple inference passes with varied inputs for accuracy"],
-        ["ViT",        "Vision Transformer — attention-based architecture for image classification"],
         ["XceptionNet","Depthwise separable CNN architecture specialised for face manipulation detection"],
     ]
     _gl_hdr = ParagraphStyle("glh", parent=S["body"], fontSize=10.5, leading=14,
@@ -1075,7 +1066,7 @@ def generate_report(
     _pv = ParagraphStyle("pv", parent=S["body"], fontSize=9.5, leading=13)
     meth_raw = [
         ["EfficientNet-B4",   "CNN (ImageNet \u2192 fine-tuned), TTA \u00d75",             "42,930 images, AUC 99.77%, JPEG augmentation"],
-        ["AI Ensemble",       "ViT + CLIP + SigLIP+DINOv2 (3 models)",           "Pre-trained on HuggingFace (200K+ downloads)"],
+        ["Main AI Detector",  "SwinV2 (haywoodsloan)",                          "Pre-trained, from HuggingFace"],
         ["XceptionNet",       "Depthwise separable CNN, TTA \u00d75",                 "Face crop specialisation, custom head"],
         ["Audio",             "Mel-spectrogram + CNN",                            "Detects synthesised voice / lipsync artefacts"],
         ["LipSync",           "Mouth region temporal + audio correlation",        "Cross-modal consistency verification"],

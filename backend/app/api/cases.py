@@ -14,6 +14,7 @@ from app.db import crud
 from app.db.models import User
 from app.deps import get_current_active_user, require_min_role
 from app.schemas import (
+    AnalysisSummary,
     CaseCreate, CaseUpdate, CaseResponse,
     CaseNoteCreate, CaseNoteResponse,
 )
@@ -201,6 +202,29 @@ async def add_evidence(
         analysis_id=analysis.uid,
         message="Evidence linked to case",
     )
+
+
+@router.get("/{case_id}/evidence", response_model=list[AnalysisSummary])
+async def list_evidence(
+    case_id: str,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(require_min_role("viewer")),
+):
+    """The analyses linked to a case."""
+    case = await crud.get_case_by_uid(db, case_id)
+    if not case:
+        raise HTTPException(404, "Case not found")
+
+    if case.created_by != current_user.id and current_user.role not in ("admin", "reviewer"):
+        raise HTTPException(403, "Access denied to this case")
+
+    return [
+        AnalysisSummary(
+            analysis_id=a.uid, evidence_id=a.evidence_id, filename=a.filename, media_type=a.media_type,
+            status=a.status, overall_score=a.overall_score, verdict=a.verdict, created_at=a.created_at,
+        )
+        for a in await crud.get_case_analyses(db, case.id)
+    ]
 
 
 # ── Case notes ─────────────────────────────────────────────────────────

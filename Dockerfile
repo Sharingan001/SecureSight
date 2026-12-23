@@ -11,8 +11,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 # Install Python deps (cached layer)
-COPY backend/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt && \
+COPY backend/requirements.txt backend/constraints.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -c constraints.txt && \
     pip install --no-cache-dir --no-deps facenet-pytorch==2.6.0
 
 # Copy application

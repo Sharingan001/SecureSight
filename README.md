@@ -96,7 +96,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 │  │        ↓ face crops                    ↓ full image              │    │
 │  │  ┌─────────────────┐         ┌─────────────────────────────┐    │    │
 │  │  │  FACE MODELS     │         │  FULL-IMAGE MODELS           │    │    │
-│  │  │  EfficientNet-B4 │         │  AI Ensemble (3×HuggingFace) │    │    │
+│  │  │  EfficientNet-B4 │         │  Main detector (HuggingFace) │    │    │
 │  │  │  Minor weight    │         │  ELA · Copy-Move · JPEG Ghost│    │    │
 │  │  │  XceptionNet     │         │  EXIF · Noise · Shadow/Light │    │    │
 │  │  │  Eye Reflection  │         └──────────────┬──────────────┘    │    │
@@ -125,7 +125,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 | # | Pipeline | Model | AUC | Weight |
 |---|----------|-------|-----|--------|
 | 1 | **EfficientNet-B4** | Custom CNN fine-tuned on 42,930 images | 99.53% on its own validation split, 57% on new images | 0.25 |
-| 2 | **AI Ensemble** | haywoodsloan sets the score; umm-maybe and Ateeqq are shown as supporting votes | — | 3.00 |
+| 2 | **Main AI Detector** | haywoodsloan (HuggingFace), sets about 85% of a photo's score | — | 3.00 |
 | 3 | **XceptionNet** | Depthwise Separable CNN (8-Block Middle Flow) | Random init | 0.12 |
 
 ### Tier 2 — Image Forensics — Combined weight: 0.14
@@ -256,6 +256,7 @@ docker compose up -d --build
 # 3. Verify: database and queue should both say "ok"
 curl http://localhost:8000/api/v1/ready
 curl http://localhost:8000/api/v1/health   # shows the GPU
+python scripts/smoke_test.py http://localhost:8000 image.jpg   # sends a real photo through
 
 # 4. Access
 # Dashboard : http://localhost:8000
@@ -273,7 +274,7 @@ curl http://localhost:8000/api/v1/health   # shows the GPU
 | `securesight-redis` | `6379` | Redis 7 task broker |
 | `securesight-minio` | `9000/9001` | MinIO S3 evidence storage ([pgsty fork](https://github.com/pgsty/minio); the original images were withdrawn) |
 
-The first analysis downloads about 1 GB of AI models and is slow. They are kept in the `models` volume.
+The first analysis downloads about 750 MB of AI models and is slow. They are kept in the `models` volume.
 
 GPU mode uses CUDA 13, which needs NVIDIA driver 580 or newer on the host.
 

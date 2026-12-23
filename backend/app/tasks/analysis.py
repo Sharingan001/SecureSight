@@ -270,6 +270,7 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
             analysis.status = "completed"
             analysis.report_path = report_path
             analysis.exif_data = exif_data
+            analysis.failed_pipelines = ensemble_result["failed_pipelines"]
             analysis.completed_at = datetime.now(timezone.utc)
 
             # Custody log — complete

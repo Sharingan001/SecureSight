@@ -9,26 +9,46 @@ Each phase has a gate. Do not start relying on the next phase until the gate is 
 - [x] Reports and heatmaps are fetched back from storage after cleanup
 - [x] A readiness check for uptime monitors
 - [x] The app only says "saved" once the database has saved
-- [x] Tests, migrations and the Docker stack are checked on every push
+- [x] Tests, migrations and the Docker stack are checked on every push, with a real photo sent through
+- [x] The worker starts on a fresh install (its Redis packages did not match), and every package version is locked
 - [x] No claims in the README or reports that testing does not support
 
 **Gate:** CI is green, and one real photo and one real video go through on the actual server.
 
-## Phase 2: Safe to give to users
+## Phase 2: Faster, fixed and more useful
+Faster
+- [x] One AI model instead of three, with the same scores: less memory, a smaller download
+- [x] The app stays fast while Redis is down
+
+Fixed
+- [x] Analyses left "processing" by a crash are marked as failed and can be uploaded again
+- [x] Two uploads can no longer get the same evidence ID and overwrite each other
+- [x] Progress shows what the server is really doing
+- [x] Videos play in the evidence viewer
+- [x] The menu is available on phones
+- [x] Nothing of the previous user stays on screen after signing out
+
+New
+- [x] Upload several files at once
+- [x] Cases screen: create a case, add evidence and notes, change its status
+- [x] Search, filter and page through the history
+- [x] Delete an analysis from the results screen
+- [x] The results screen says which detectors could not run, and that a low score is no proof
+
+**Gate:** two or three real users finish an investigation, from upload to case, without help.
+
+## Phase 3: Safe to give to users
 - [ ] Admin screen to add, disable and change the role of users
 - [ ] Two-factor sign-in screen (the API already supports it)
 - [ ] HTTPS in front of the app *(needs a domain and a server)*
 - [ ] Daily backups of the database and evidence, with a tested restore
 - [ ] Alerts for errors, a stuck queue and a full disk
-- [ ] Recover analyses left "processing" by a crash
-- [ ] Stay fast while Redis is down (each signed-in request then waits about 4 seconds)
 - [ ] Rate limits per user instead of per IP address
-- [ ] Results screen warns when a detector could not run
 - [ ] Pin the exact version of each downloaded AI model; scan dependencies for known holes
 
 **Gate:** a restore from backup works on an empty server, and a stopped worker raises an alert.
 
-## Phase 3: Catches the fakes that matter
+## Phase 4: Catches the fakes that matter
 Today: 37% of fakes caught, 3% of face swaps, 3% of real photos called fake (376 images).
 - [ ] A locked test set, never used for training: phone photos, recent generators, face swaps, real deepfake videos
 - [ ] Retrain on varied face swaps *(needs datasets whose terms allow the intended use)*
@@ -37,7 +57,7 @@ Today: 37% of fakes caught, 3% of face swaps, 3% of real photos called fake (376
 
 **Gate (proposed):** at least 80% of face swaps and 80% of all fakes caught, with at most 2% of real photos called fake.
 
-## Phase 4: Checked by other people
+## Phase 5: Checked by other people
 - [ ] Licence file, and a check of the licences of the models and training data
 - [ ] Privacy notice, retention period and legal basis for processing faces *(needs a lawyer)*
 - [ ] Outside security test
@@ -46,7 +66,7 @@ Today: 37% of fakes caught, 3% of face swaps, 3% of real photos called fake (376
 
 **Gate:** no serious security finding is open, and the pilot users would use it again.
 
-## Phase 5: Launch
+## Phase 6: Launch
 - [ ] Staging server that matches production, and a written way to roll back
 - [ ] Someone is responsible for alerts, updates and support
 - [ ] Accuracy is measured again every quarter against new generators

@@ -60,7 +60,7 @@ services:
     volumes:
       - uploads:/tmp/securesight/uploads
       - outputs:/tmp/securesight/outputs
-      - models:/models  # downloaded AI models, about 1 GB
+      - models:/models  # downloaded AI model, about 750 MB
     deploy:
       resources:
         reservations:

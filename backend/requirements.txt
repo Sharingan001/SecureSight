@@ -1,6 +1,6 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # SecureSight — Python 3.12 Requirements
-# Install: pip install -r requirements.txt
+# Install: pip install -r requirements.txt -c constraints.txt
 # ─────────────────────────────────────────────────────────────────────────────
 
 # FastAPI + Server
@@ -38,6 +38,7 @@ alembic==1.14.1
 
 # Task Queue
 celery[redis]==5.4.0
+kombu[redis]  # keeps kombu on a version that accepts the redis client below; without it the worker crashes
 redis==5.2.1
 
 # Storage
