@@ -11,7 +11,7 @@
 </p>
 <p>
   <img src="https://img.shields.io/badge/Python-3.12-3776ab?style=for-the-badge&logo=python&logoColor=white"/>
-  <img src="https://img.shields.io/badge/FastAPI-0.115-009688?style=for-the-badge&logo=fastapi&logoColor=white"/>
+  <img src="https://img.shields.io/badge/FastAPI-0.168-009688?style=for-the-badge&logo=fastapi&logoColor=white"/>
   <img src="https://img.shields.io/badge/PyTorch-2.x-ee4c2c?style=for-the-badge&logo=pytorch&logoColor=white"/>
   <img src="https://img.shields.io/badge/Docker-Compose-2496ed?style=for-the-badge&logo=docker&logoColor=white"/>
   <img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge"/>
@@ -65,7 +65,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 <details>
 <summary><b>⚡ Performance & Scalability (Click to expand)</b></summary>
 
-- **SHA-256 Deduplication (Zero-Shot Cache):** Exact file matches instantly return cached GPU analysis results, bypassing redundant pipeline execution and saving massive compute.
+- **SHA-256 Deduplication (Zero-Shot Cache):** Re-uploading a file you already analyzed instantly returns your cached GPU analysis results, bypassing redundant pipeline execution and saving massive compute.
 - **Database Optimization:** 18+ targeted indexes drastically speed up queries on high-traffic tables.
 - **Smart Celery Retries:** Differentiates between transient infrastructure errors and invalid files, preventing infinite retry loops on corrupt uploads.
 - **Automated Disk Cleanup:** A background `Celery Beat` task scrubs stale local files hourly, preventing disk exhaustion in high-volume deployments.

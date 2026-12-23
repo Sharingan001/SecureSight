@@ -139,7 +139,7 @@ async def logout(
     from datetime import datetime, timezone
 
     try:
-        from jose import jwt
+        import jwt
         from app.config import settings
         payload = jwt.decode(
             token,

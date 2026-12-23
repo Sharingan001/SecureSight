@@ -125,9 +125,7 @@ settings._auto_discover_weights()
 # A weak JWT secret means every token in the system is forgeable.
 # Fail loudly at startup rather than silently in production.
 
-_KNOWN_WEAK_SECRETS = {
-    "CHANGE-ME-in-production-use-openssl-rand-hex-32",
-    "CHANGE-ME-use-openssl-rand-hex-32-in-production",
+_KNOWN_WEAK_SECRETS = {  # lowercase: compared against secret.lower()
     "secret", "password", "changeme", "dev", "test", "admin",
     "your-secret-key", "mysecret", "jwt_secret", "supersecret",
     "1234567890", "abcdefghijklmnopqrstuvwxyz",
@@ -146,6 +144,14 @@ def _jwt_secret_entropy(secret: str) -> float:
     total = len(secret)
     return -sum((c / total) * math.log2(c / total) for c in counts.values())
 
+
+# The placeholders are published in this repo, so they are refused in DEBUG mode too.
+if settings.JWT_SECRET.lower().startswith("change-me"):
+    raise RuntimeError(
+        "FATAL: JWT_SECRET is still the public placeholder, so anyone could forge a login.\n"
+        "Set JWT_SECRET in .env to the output of: "
+        "python -c \"import secrets; print(secrets.token_hex(32))\""
+    )
 
 if not settings.DEBUG:
     _secret = settings.JWT_SECRET

@@ -168,8 +168,8 @@ def _build_analysis_response(
 
 # ── Analyze (AUTHENTICATED — examiner+) ───────────────────────────────
 
-@limiter.limit("20/hour")  # Anti GPU-flood: 20 uploads/hr per IP
 @router.post("/analyze", response_model=AnalysisResponse)
+@limiter.limit("20/hour")  # Anti GPU-flood: 20 uploads/hr per IP. Must sit below @router to take effect
 async def analyze(
     request: Request,
     file: UploadFile = File(...),
@@ -238,12 +238,11 @@ async def analyze(
     sha512 = await asyncio.to_thread(compute_file_hash, file_path, "sha512")
 
     # ── Duplicate detection (SHA-256 dedup) ────────────────────────────
-    # Check if this exact file (same SHA-256) was already analyzed.
+    # Check if this user already analyzed this exact file (same SHA-256).
     # Skip re-processing to avoid wasting GPU cycles on identical input.
-    # The duplicate is identified across the whole system (not per-user) so
-    # examiners submitting the same evidence file share the same pipeline result.
+    # Never match other users' analyses: that would reveal their filename and verdict.
     existing = await crud.get_analysis_by_sha256(
-        db, sha256, exclude_status="failed"
+        db, sha256, user_id=current_user.id, exclude_status="failed"
     )
     if existing:
         # Clean up the freshly uploaded copy — we don't need it
@@ -534,8 +533,8 @@ async def get_original_file(
     )
 
 
-@limiter.limit("60/minute")  # Prevent scraping at high speed
 @router.get("/history", response_model=HistoryResponse)
+@limiter.limit("60/minute")  # Prevent scraping at high speed
 async def get_history(
     request: Request,
     page: int = Query(1, ge=1),
@@ -614,8 +613,8 @@ async def delete_analysis_endpoint(
 
 # ── Admin Stats (AUTHENTICATED — admin only) ───────────────────────────
 
-@limiter.limit("30/minute")  # Heavy aggregation — protect DB
 @router.get("/admin/stats")
+@limiter.limit("30/minute")  # Heavy aggregation — protect DB
 async def get_admin_stats(
     request: Request,
     db: AsyncSession = Depends(get_db),

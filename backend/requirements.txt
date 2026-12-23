@@ -4,11 +4,11 @@
 # ─────────────────────────────────────────────────────────────────────────────
 
 # FastAPI + Server
-fastapi==0.115.6
+fastapi==0.168.4
 uvicorn[standard]==0.34.0
-python-multipart==0.0.19
+python-multipart==0.0.37
 websockets==14.1
-slowapi==0.1.9
+slowapi==0.1.10
 
 # ML / Deep Learning
 torch>=2.5.0
@@ -44,7 +44,7 @@ redis==5.2.1
 minio==7.2.12
 
 # Auth / Security
-python-jose[cryptography]==3.3.0
+PyJWT==2.15.1
 bcrypt>=4.0.0
 pyotp==2.9.0
 
@@ -62,10 +62,10 @@ pydantic==2.10.4
 pydantic-settings==2.7.1
 
 # Testing
-pytest==8.3.4
-pytest-asyncio==0.24.0
+pytest==9.2.0
+pytest-asyncio==1.5.0
 httpx==0.28.1
 
 # Utilities
-python-dotenv==1.0.1
+python-dotenv==1.2.4
 aiofiles==24.1.0

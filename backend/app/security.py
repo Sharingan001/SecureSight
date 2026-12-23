@@ -11,8 +11,8 @@ from pathlib import Path
 from typing import Any
 
 import bcrypt
+import jwt
 import uuid
-from jose import JWTError, jwt
 
 from app.config import settings
 from app.token_blocklist import is_token_blocked
@@ -58,7 +58,7 @@ def decode_access_token(token: str) -> dict[str, Any]:
         if jti and is_token_blocked(jti):
             raise ValueError("Token has been revoked")
         return payload
-    except JWTError as exc:
+    except jwt.PyJWTError as exc:
         raise ValueError(f"Invalid token: {exc}") from exc
 
 

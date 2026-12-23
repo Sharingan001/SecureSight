@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 import types
 import uuid
@@ -82,10 +84,14 @@ def client(monkeypatch):
     from app.main import app
     limiter.reset()
     with TestClient(app) as c:
-        r = c.post("/api/v1/auth/register",
-                   json={"email": f"{uuid.uuid4().hex}@example.test", "password": "Passw0rd!x"})
-        c.headers["Authorization"] = f"Bearer {r.json()['access_token']}"
+        c.headers.update(_new_user(c))
         yield c
+
+
+def _new_user(client) -> dict[str, str]:
+    r = client.post("/api/v1/auth/register",
+                    json={"email": f"{uuid.uuid4().hex}@example.test", "password": "Passw0rd!x"})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
 def _upload(client, data: bytes | None = None, mime="image/png"):
@@ -148,3 +154,73 @@ def test_report_names_pipelines_that_could_not_run(tmp_path, monkeypatch):
     report.generate_report(str(tmp_path / "r.pdf"), "a" * 32, "EV-1", "x.jpg", "b" * 64,
                            overall_score=50, verdict="SUSPICIOUS", failed_pipelines=["ai_ensemble"])
     assert any("could not run" in t and "ai_ensemble" in t for t in seen)
+
+# ── Security ───────────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("debug", ["true", "false"])
+@pytest.mark.parametrize("secret", [
+    "CHANGE-ME-in-production-use-openssl-rand-hex-32",  # config.py default
+    "CHANGE-ME-use-openssl-rand-hex-32-in-production",  # .env.example
+])
+def test_placeholder_jwt_secret_refused(secret, debug):
+    r = subprocess.run([sys.executable, "-c", "import app.config"], capture_output=True, text=True,
+                       env={**os.environ, "JWT_SECRET": secret, "DEBUG": debug})
+    assert r.returncode != 0 and "JWT_SECRET" in r.stderr
+
+
+def test_forged_and_revoked_tokens_rejected(client, monkeypatch):
+    import jwt
+    from app.security import create_access_token, decode_access_token
+    claims = decode_access_token(client.headers["Authorization"].split()[1])
+    for forged in (jwt.encode(claims, "x" * 64, algorithm="HS256"),
+                   jwt.encode(claims, None, algorithm="none"),
+                   create_access_token({"sub": claims["sub"]}, expires_minutes=-1)):
+        assert client.get("/api/v1/history", headers={"Authorization": f"Bearer {forged}"}).status_code == 401
+
+    blocked = []
+    monkeypatch.setattr("app.token_blocklist.block_token", lambda jti, ttl: blocked.append(jti))
+    client.post("/api/v1/auth/logout")
+    assert blocked == [claims["jti"]]
+
+
+def test_history_rate_limit(client):
+    codes = [client.get("/api/v1/history").status_code for _ in range(61)]
+    assert codes == [200] * 60 + [429]
+
+
+def test_analyze_rate_limit(client):
+    codes = [_upload(client).status_code for _ in range(21)]
+    assert codes == [200] * 20 + [429]
+
+
+def test_admin_stats_is_rate_limited(client):
+    from app.api.routes import router
+    route = next(r for r in router.routes if r.path == "/api/v1/admin/stats")
+    assert hasattr(route.endpoint, "__wrapped__")  # the bare function here means no limit is applied
+
+
+def test_same_file_from_another_user_reveals_nothing(client):
+    png = cv2.imencode(".png", np.random.randint(0, 255, (16, 16, 3), np.uint8))[1].tobytes()
+    mine = _upload(client, png).json()["analysis_id"]
+    assert _upload(client, png).json()["analysis_id"] == mine  # own re-upload still uses the cache
+
+    client.headers.update(_new_user(client))
+    other = _upload(client, png).json()
+    assert other["analysis_id"] != mine and other["cached"] is False
+
+
+def test_examiner_cannot_write_to_someone_elses_case(client):
+    owner = dict(client.headers)
+    case_id = client.post("/api/v1/cases", json={"name": "Case"}).json()["case_id"]
+    own_analysis = _upload(client).json()["analysis_id"]
+
+    client.headers.update(_new_user(client))
+    other_analysis = _upload(client).json()["analysis_id"]
+    evidence, notes = f"/api/v1/cases/{case_id}/evidence", f"/api/v1/cases/{case_id}/notes"
+    assert client.post(evidence, json={"analysis_id": other_analysis}).status_code == 403
+    assert client.post(notes, json={"content": "x"}).status_code == 403
+
+    client.headers.update(owner)
+    assert client.post(evidence, json={"analysis_id": other_analysis}).status_code == 403
+    assert client.post(evidence, json={"analysis_id": own_analysis}).status_code == 201
+    assert client.post(notes, json={"content": "x"}).status_code == 201

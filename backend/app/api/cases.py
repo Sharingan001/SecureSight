@@ -184,12 +184,15 @@ async def add_evidence(
     if not case:
         raise HTTPException(404, "Case not found")
 
-    if case.created_by != current_user.id and current_user.role not in ("admin", "examiner"):
-        raise HTTPException(403, "Insufficient permissions")
+    if case.created_by != current_user.id and current_user.role != "admin":
+        raise HTTPException(403, "Only the case creator or admin can add evidence")
 
     analysis = await crud.get_analysis_by_uid(db, req.analysis_id)
     if not analysis:
         raise HTTPException(404, "Analysis not found")
+
+    if analysis.user_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(403, "Access denied to this analysis")
 
     await crud.add_evidence_to_case(db, case.id, analysis.id, current_user.id)
 
@@ -240,8 +243,8 @@ async def add_note(
     if not case:
         raise HTTPException(404, "Case not found")
 
-    if case.created_by != current_user.id and current_user.role not in ("admin", "examiner"):
-        raise HTTPException(403, "Insufficient permissions")
+    if case.created_by != current_user.id and current_user.role != "admin":
+        raise HTTPException(403, "Only the case creator or admin can add notes")
 
     note = await crud.add_case_note(db, case.id, current_user.id, req.content)
 

@@ -60,22 +60,26 @@ async def get_analysis_by_uid(db: AsyncSession, uid: str, include_deleted: bool 
 async def get_analysis_by_sha256(
     db: AsyncSession,
     sha256: str,
+    user_id: int,
     exclude_status: str | None = "failed",
 ) -> Optional[Analysis]:
-    """Find the most recent analysis with a matching SHA-256 hash.
+    """Find the user's most recent analysis with a matching SHA-256 hash.
 
     Used for duplicate detection: if the same file was already analyzed,
     return the existing result instead of re-running the pipeline.
 
     Args:
         sha256: The file's SHA-256 hex digest.
+        user_id: Only this user's analyses are considered.
         exclude_status: Status value to exclude (default: 'failed').
                         Failed analyses should be re-tried, not re-used.
 
     Returns:
         The most recent matching Analysis, or None.
     """
-    q = select(Analysis).where(Analysis.sha256 == sha256, Analysis.status != "deleted")
+    q = select(Analysis).where(
+        Analysis.sha256 == sha256, Analysis.user_id == user_id, Analysis.status != "deleted"
+    )
     if exclude_status:
         q = q.where(Analysis.status != exclude_status)
     q = q.order_by(Analysis.created_at.desc())
