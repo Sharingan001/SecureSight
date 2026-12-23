@@ -45,7 +45,6 @@ def _get_detector():
         with patch.object(torch, "load", partial(torch.load, weights_only=False)):
             _detector = MTCNN(
                 image_size=settings.FACE_CROP_SIZE,
-                margin=40,
                 min_face_size=settings.FACE_MIN_SIZE,
                 thresholds=[0.6, 0.7, 0.7],
                 keep_all=True,
@@ -85,7 +84,11 @@ class PreprocessResult:
 
 
 def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[FaceCrop]:
-    """Detect and crop faces from a single BGR image."""
+    """Detect and crop faces from a single BGR image.
+
+    Crops must be framed like the training data (training/build_celebdf.py: square Haar
+    box + 25% margin). A tighter or stretched crop makes EfficientNet flag real faces.
+    """
     detector, backend = _get_detector()
     crops: list[FaceCrop] = []
     h, w = img.shape[:2]
@@ -106,6 +109,12 @@ def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[Face
 
             if (x2 - x1) < settings.FACE_MIN_SIZE or (y2 - y1) < settings.FACE_MIN_SIZE:
                 continue
+
+            # The training crop measures about 1.3x the height of MTCNN's tall, tight box.
+            half = (box[3] - box[1]) * 1.3 / 2
+            cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
+            x1, y1 = max(0, int(cx - half)), max(0, int(cy - half))
+            x2, y2 = min(w, int(cx + half)), min(h, int(cy + half))
 
             face = img[y1:y2, x1:x2]
             face = cv2.resize(face, (settings.FACE_CROP_SIZE, settings.FACE_CROP_SIZE),
@@ -137,8 +146,8 @@ def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[Face
         for (x, y, fw, fh) in faces:
             x1, y1, x2, y2 = x, y, x + fw, y + fh
 
-            # Add margin (10% — tight crop to avoid background confusing DL models)
-            margin = int(max(fw, fh) * 0.10)
+            # Same margin as training
+            margin = int(max(fw, fh) * 0.25)
             x1 = max(0, x1 - margin)
             y1 = max(0, y1 - margin)
             x2 = min(w, x2 + margin)

@@ -37,6 +37,11 @@ def predict(face_crops: list[np.ndarray]) -> dict:
     if len(face_crops) < 3:
         return {"score": 0.0, "execution_ms": 0, "details": {"status": "too_few_frames"}}
 
+    # Compare only the face itself: moving hair and background around it look like instability.
+    h, w = face_crops[0].shape[:2]
+    face_crops = [cv2.resize(c[int(h * 0.12):int(h * 0.88), int(w * 0.20):int(w * 0.80)], (w, h))
+                  for c in face_crops]
+
     # Sample for speed (max 40 pair comparisons)
     step = max(1, (len(face_crops) - 1) // 40)
     ssim_values = []

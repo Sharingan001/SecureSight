@@ -155,6 +155,33 @@ def test_report_names_pipelines_that_could_not_run(tmp_path, monkeypatch):
                            overall_score=50, verdict="SUSPICIOUS", failed_pipelines=["ai_ensemble"])
     assert any("could not run" in t and "ai_ensemble" in t for t in seen)
 
+
+# ── Face crop matches training ─────────────────────────────────────────
+
+@pytest.mark.parametrize("backend, side", [
+    ("mtcnn", 156),        # 1.3 x the 120 px box height
+    ("haarcascade", 150),  # training/build_celebdf.py: 100 px box + 25% each side
+])
+def test_face_crop_is_framed_like_training(monkeypatch, backend, side):
+    detector = types.SimpleNamespace(
+        detect=lambda rgb: (np.array([[155.0, 140.0, 245.0, 260.0]]), np.array([0.99])),
+        detectMultiScale=lambda gray, **kw: np.array([[150, 150, 100, 100]]))
+    monkeypatch.setattr(preprocessor, "_get_detector", lambda: (detector, backend))
+    face, = preprocessor.extract_faces_from_image(np.zeros((400, 400, 3), np.uint8))
+    x1, y1, x2, y2 = face.bbox
+    assert (x2 - x1, y2 - y1) == (side, side)  # square, so the face is not stretched
+    assert ((x1 + x2) / 2, (y1 + y2) / 2) == (200, 200)
+
+
+def test_moving_background_is_not_face_instability():
+    from app.models import temporal
+    rng = np.random.default_rng(0)
+    frames = [rng.integers(0, 255, (380, 380, 3), np.uint8) for _ in range(5)]
+    for f in frames:
+        f[40:340, 70:310] = 128  # the face itself never changes
+    assert temporal.predict(frames)["score"] == 0
+
+
 # ── Security ───────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("debug", ["true", "false"])

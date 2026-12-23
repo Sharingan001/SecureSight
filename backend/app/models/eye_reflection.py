@@ -17,13 +17,13 @@ def _extract_eye_region(face: np.ndarray, side: str) -> np.ndarray | None:
     h, w = face.shape[:2]
 
     if side == "left":
-        # Left eye approximate region: top 25-45% height, left 10-45% width
-        y1, y2 = int(h * 0.25), int(h * 0.45)
-        x1, x2 = int(w * 0.10), int(w * 0.45)
+        # Left eye approximate region: top 31-46% height, left 26-47% width
+        y1, y2 = int(h * 0.31), int(h * 0.46)
+        x1, x2 = int(w * 0.26), int(w * 0.47)
     else:
-        # Right eye: top 25-45% height, right 55-90% width
-        y1, y2 = int(h * 0.25), int(h * 0.45)
-        x1, x2 = int(w * 0.55), int(w * 0.90)
+        # Right eye: top 31-46% height, right 53-74% width
+        y1, y2 = int(h * 0.31), int(h * 0.46)
+        x1, x2 = int(w * 0.53), int(w * 0.74)
 
     eye = face[y1:y2, x1:x2]
     if eye.size == 0:
