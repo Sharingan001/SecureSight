@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Annotated, Any, Optional
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import AfterValidator, BaseModel, Field
 
 
 # ── Enums ──────────────────────────────────────────────────────────────
@@ -40,24 +40,28 @@ class CaseStatus(str, Enum):
 
 # ── Auth ───────────────────────────────────────────────────────────────
 
+def _strong_password(v: str) -> str:
+    import re
+    if len(v.encode("utf-8")) > 72:  # the most bcrypt can take
+        raise ValueError("Password must be at most 72 bytes long")
+    if not re.search(r"[A-Z]", v):
+        raise ValueError("Password must contain at least one uppercase letter")
+    if not re.search(r"[a-z]", v):
+        raise ValueError("Password must contain at least one lowercase letter")
+    if not re.search(r"[0-9]", v):
+        raise ValueError("Password must contain at least one digit")
+    if not re.search(r"[!@#$%^&*(),.?\":{}|<>]", v):
+        raise ValueError("Password must contain at least one special character")
+    return v
+
+
+Password = Annotated[str, Field(min_length=8), AfterValidator(_strong_password)]
+
+
 class RegisterRequest(BaseModel):
     email: str
-    password: str = Field(min_length=8)
+    password: Password
     full_name: str = ""
-
-    @field_validator("password")
-    @classmethod
-    def validate_password_complexity(cls, v: str) -> str:
-        import re
-        if not re.search(r"[A-Z]", v):
-            raise ValueError("Password must contain at least one uppercase letter")
-        if not re.search(r"[a-z]", v):
-            raise ValueError("Password must contain at least one lowercase letter")
-        if not re.search(r"[0-9]", v):
-            raise ValueError("Password must contain at least one digit")
-        if not re.search(r"[!@#$%^&*(),.?\":{}|<>]", v):
-            raise ValueError("Password must contain at least one special character")
-        return v
 
 
 class LoginRequest(BaseModel):

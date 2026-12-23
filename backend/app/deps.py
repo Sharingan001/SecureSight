@@ -23,7 +23,7 @@ from app.config import settings
 from app.database import get_db
 from app.db import crud
 from app.db.models import User
-from app.security import decode_access_token, hash_api_key, Role
+from app.security import decode_access_token, hash_api_key, password_stamp, Role
 
 from slowapi import Limiter
 from slowapi.util import get_remote_address
@@ -101,6 +101,8 @@ async def get_current_user(
             user_uid = payload.get("sub")
             if user_uid:
                 user = await crud.get_user_by_uid(db, user_uid)
+                if user and payload.get("pw") != password_stamp(user.hashed_password):
+                    user = None  # the password was changed after this sign-in
         except ValueError:
             pass  # Invalid token — fall through to API key check
 

@@ -39,7 +39,11 @@
                     <label>Password</label>
                     <input type="password" id="authPassword" placeholder="Min 8 characters" required minlength="8" autocomplete="current-password">
                 </div>
-                <div class="auth-error" id="authError"></div>
+                <div class="auth-field" id="codeField" hidden>
+                    <label for="authCode">Code from your authenticator app</label>
+                    <input type="text" id="authCode" placeholder="6 digits" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
+                </div>
+                <div class="auth-error" id="authError" role="alert"></div>
                 <button type="submit" class="btn btn-accent btn-block" id="authSubmit">Sign In</button>
             </form>
         </div>
@@ -62,13 +66,14 @@
             <button class="nav-item" data-view="forensic">Forensics</button>
             <button class="nav-item" data-view="history">History</button>
             <button class="nav-item" data-view="cases">Cases</button>
+            <button class="nav-item" data-view="users" id="usersNav" hidden>Users</button>
         </nav>
         <div class="header-actions">
             <div class="status-indicator">
                 <div class="status-dot-live"></div>
                 System Online
             </div>
-            <span class="user-info" id="userInfo" style="display:none"></span>
+            <button class="user-info" id="userInfo" title="Your account" style="display:none"></button>
             <button class="btn-auth" id="loginBtn">→ Login</button>
         </div>
     </header>
@@ -371,6 +376,74 @@
                             <button class="btn btn-ghost">Save note</button>
                         </form>
                         <div class="timeline" id="caseNotes"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ═══ USERS VIEW (admins) ═══ -->
+            <section id="v-users" class="view">
+                <div style="padding:2.5rem 0;">
+                    <div class="card">
+                        <div class="card-head">
+                            <div class="card-title">
+                                <div class="icon">👥</div> Users
+                            </div>
+                        </div>
+                        <form class="toolbar" id="userForm">
+                            <input class="field" type="email" name="email" placeholder="Email" aria-label="Email" required maxlength="255">
+                            <input class="field" name="full_name" placeholder="Name (optional)" aria-label="Name" maxlength="255">
+                            <select class="field" name="role" aria-label="Role"></select>
+                            <button class="btn btn-accent">Add user</button>
+                        </form>
+                        <div class="result-notes" id="tempPassword" role="status" hidden></div>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr><th>Email</th><th>Name</th><th>Role</th><th>Two-factor</th><th>Status</th><th></th></tr>
+                                </thead>
+                                <tbody id="userTbody"></tbody>
+                            </table>
+                        </div>
+                        <div class="result-notes">
+                            <p>Examiners upload files and manage their own cases. Reviewers read everyone's work. Viewers read only their own. Admins can do everything.</p>
+                            <p>Users are never deleted, because the chain of custody refers to them. Disable them instead.</p>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- ═══ ACCOUNT VIEW ═══ -->
+            <section id="v-account" class="view">
+                <div style="padding:2.5rem 0;" class="gap-row">
+                    <div class="card">
+                        <div class="card-head">
+                            <div class="card-title">
+                                <div class="icon">🔐</div> Two-factor sign-in
+                            </div>
+                        </div>
+                        <p id="twofaStatus"></p>
+                        <div id="twofaSetup" hidden>
+                            <p>Scan this with an authenticator app, then enter the 6-digit code it shows.</p>
+                            <img class="qr" id="twofaQr" alt="QR code for your authenticator app">
+                            <p>Cannot scan it? Type this key into the app: <code class="mono" id="twofaSecret"></code></p>
+                        </div>
+                        <form class="toolbar" id="twofaForm">
+                            <input class="field" name="code" placeholder="6-digit code" aria-label="6-digit code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+                            <button class="btn btn-ghost" id="twofaButton"></button>
+                        </form>
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <div class="card-title">
+                                <div class="icon">🔑</div> Change password
+                            </div>
+                        </div>
+                        <form class="toolbar" id="passwordForm">
+                            <input class="field" type="password" name="current" placeholder="Current password" aria-label="Current password" required autocomplete="current-password">
+                            <input class="field" type="password" name="next" placeholder="New password" aria-label="New password" required minlength="8" autocomplete="new-password">
+                            <button class="btn btn-ghost">Change password</button>
+                        </form>
+                        <p class="result-notes">At least 8 characters, with an uppercase letter, a lowercase letter, a digit and a special character. You are signed out on every other device.</p>
                     </div>
                 </div>
             </section>

@@ -38,8 +38,10 @@ New
 **Gate:** two or three real users finish an investigation, from upload to case, without help.
 
 ## Phase 3: Safe to give to users
-- [ ] Admin screen to add, disable and change the role of users
-- [ ] Two-factor sign-in screen (the API already supports it)
+- [x] Admin screen to add, disable and change the role of users, and to reset a sign-in
+- [x] A command that makes the first admin, and a setting that closes public registration
+- [x] Change your password, which signs out every other device
+- [x] Two-factor sign-in screen. An unfinished setup no longer locks you out
 - [ ] HTTPS in front of the app *(needs a domain and a server)*
 - [ ] Daily backups of the database and evidence, with a tested restore
 - [ ] Alerts for errors, a stuck queue and a full disk

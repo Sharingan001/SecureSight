@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     # Set False to disable auth enforcement (local dev only)
     REQUIRE_AUTH: bool = True
 
+    # Set False once your users have accounts: then only an admin can add people
+    ALLOW_REGISTRATION: bool = True
+
     # ── Database ───────────────────────────────────────────────────────
     DATABASE_URL: str = "postgresql+asyncpg://securesight:securesight@localhost:5432/securesight"
 

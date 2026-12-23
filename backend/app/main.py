@@ -128,10 +128,12 @@ async def audit_logging_middleware(request: Request, call_next) -> Response:
 from app.api.routes import router as analysis_router
 from app.api.auth import router as auth_router
 from app.api.cases import router as cases_router
+from app.api.admin import router as admin_router
 
 app.include_router(analysis_router)
 app.include_router(auth_router)
 app.include_router(cases_router)
+app.include_router(admin_router)
 
 # ── Static files (frontend) ───────────────────────────────────────────
 frontend_dir = Path(__file__).resolve().parent.parent.parent / "frontend"

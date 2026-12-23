@@ -513,3 +513,115 @@ def test_repeated_evidence_id_never_overwrites_a_file(client, monkeypatch):
     browser = TestClient(client.app, raise_server_exceptions=False, headers=_new_user(client))
     assert _upload(browser).status_code == 500
     assert client.get(f"/api/v1/results/{first}/original").content == before
+
+
+# ── Users, passwords and 2FA ───────────────────────────────────────────
+
+PASSWORD = "Passw0rd!x"
+
+
+@pytest.fixture
+def admin(client):
+    """Headers of an admin. `client` itself stays an ordinary examiner."""
+    import asyncio
+    from app.make_admin import make_admin
+    headers = _new_user(client)
+    assert asyncio.run(make_admin(_email(client, headers))) is None  # existing account keeps its password
+    return headers
+
+
+def _email(client, headers=None):
+    return client.get("/api/v1/auth/profile", headers=headers).json()["email"]
+
+
+def _login(client, email, password=PASSWORD, code=None):
+    body = {"email": email, "password": password, **({"totp_code": code} if code else {})}
+    return client.post(f"/api/v1/auth/login{'/2fa' if code else ''}", json=body)
+
+
+def test_only_admins_manage_users(client, admin):
+    assert client.get("/api/v1/admin/users").status_code == 403
+    assert client.post("/api/v1/admin/users", json={"email": "a@example.test"}).status_code == 403
+    me = client.get("/api/v1/auth/profile", headers=admin).json()["user_id"]
+    for call in (lambda u: client.patch(u, json={"role": "viewer"}, headers=admin), lambda u: client.post(u + "/reset", headers=admin)):
+        assert call(f"/api/v1/admin/users/{me}").status_code == 400  # an admin must remain
+
+
+def test_admin_adds_disables_and_resets_a_user(client, admin):
+    from app.db.models import AuditLog
+    email = f"{uuid.uuid4().hex}@example.test"
+    added = client.post("/api/v1/admin/users", json={"email": email, "role": "viewer"}, headers=admin)
+    assert added.status_code == 201
+    url, first = f"/api/v1/admin/users/{added.json()['user_id']}", added.json()["temporary_password"]
+    session = {"Authorization": f"Bearer {_login(client, email, first).json()['access_token']}"}
+    assert _upload_as(client, session).status_code == 403
+
+    client.patch(url, json={"role": "examiner"}, headers=admin)
+    assert _upload_as(client, session).status_code == 200  # no new sign-in needed
+    client.patch(url, json={"is_active": False}, headers=admin)
+    assert client.get("/api/v1/history", headers=session).status_code == 403
+    assert _login(client, email, first).status_code == 403
+    client.patch(url, json={"is_active": True}, headers=admin)
+    assert client.get("/api/v1/history", headers=session).status_code == 200
+
+    second = client.post(f"{url}/reset", headers=admin).json()["temporary_password"]
+    assert client.get("/api/v1/history", headers=session).status_code == 401
+    assert _login(client, email, first).status_code == 401 and _login(client, email, second).status_code == 200
+
+    listed = [u for u in client.get("/api/v1/admin/users", headers=admin).json() if u["email"] == email]
+    assert listed[0]["temporary_password"] is None
+    with tasks.SyncSession() as db:
+        log = [a.endpoint.split(":")[0] for a in db.query(AuditLog).filter(AuditLog.method == "ADMIN", AuditLog.endpoint.contains(email)).order_by(AuditLog.id)]
+    assert log == ["added as viewer", "role viewer to examiner", "disabled", "enabled", "sign-in reset"]
+
+
+def _upload_as(client, headers):
+    png = cv2.imencode(".png", np.random.randint(0, 255, (16, 16, 3), np.uint8))[1].tobytes()
+    return client.post("/api/v1/analyze", files={"file": ("e.png", png, "image/png")}, headers=headers)
+
+
+def test_2fa_from_setup_to_removal(client, admin):
+    import pyotp
+    email = _email(client)
+    client.post("/api/v1/auth/2fa/setup")
+    assert _login(client, email).json()["access_token"]  # an unfinished setup must not lock anyone out
+    setup = client.post("/api/v1/auth/2fa/setup").json()  # and can be started again
+    totp = pyotp.TOTP(setup["secret"])
+    assert client.post("/api/v1/auth/2fa/verify", json={"totp_code": "abcdef"}).status_code == 400  # 401 signs the page out
+    assert client.post("/api/v1/auth/2fa/verify", json={"totp_code": totp.now()}).status_code == 200
+
+    login = _login(client, email).json()
+    assert login["requires_2fa"] and login["access_token"] is None
+    assert _login(client, email, code="abcdef").status_code == 401
+    assert _login(client, email, code=totp.now()).json()["access_token"]
+
+    user_id = client.get("/api/v1/auth/profile").json()["user_id"]
+    client.patch(f"/api/v1/admin/users/{user_id}", json={"is_active": False}, headers=admin)
+    assert _login(client, email, code=totp.now()).status_code == 403
+    client.patch(f"/api/v1/admin/users/{user_id}", json={"is_active": True}, headers=admin)
+    assert client.request("DELETE", "/api/v1/auth/2fa", json={"totp_code": totp.now()}).status_code == 200
+    assert _login(client, email).json()["access_token"]
+
+
+def test_password_change_ends_other_sessions(client):
+    email = _email(client)
+    other = {"Authorization": f"Bearer {_login(client, email).json()['access_token']}"}
+    change = lambda old, new: client.post("/api/v1/auth/password", json={"current_password": old, "new_password": new})
+    assert change("wrong", "N3w!passw").status_code == 400
+    assert change(PASSWORD, "weak").status_code == 422
+    token = change(PASSWORD, "N3w!passw").json()["access_token"]
+    assert client.get("/api/v1/history", headers=other).status_code == 401
+    assert client.get("/api/v1/history", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert _login(client, email).status_code == 401 and _login(client, email, "N3w!passw").status_code == 200
+
+
+def test_password_too_long_for_bcrypt_is_refused_not_a_crash(client):
+    long = "Aa1!" + "x" * 80
+    assert client.post("/api/v1/auth/register", json={"email": "long@example.test", "password": long}).status_code == 422
+    assert _login(client, _email(client), long).status_code == 401
+
+
+def test_registration_can_be_closed(client, monkeypatch):
+    monkeypatch.setattr(settings, "ALLOW_REGISTRATION", False)
+    r = client.post("/api/v1/auth/register", json={"email": "x@example.test", "password": PASSWORD})
+    assert r.status_code == 403 and "administrator" in r.json()["detail"]

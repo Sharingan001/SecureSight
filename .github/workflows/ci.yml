@@ -65,6 +65,8 @@ jobs:
           names = [o.object_name for o in _get_client().list_objects('securesight', recursive=True)]
           print(names)
           assert {n.split('/')[0] for n in names} >= {'evidence', 'reports', 'heatmaps'}"
+      - name: The first admin can be made
+        run: docker compose exec -T api python -m app.make_admin ci@example.com | grep "is now an administrator"
       - name: The scheduler is running
         run: docker compose ps --status running --services | grep -x beat
       - name: Logs

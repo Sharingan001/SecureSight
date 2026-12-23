@@ -13,14 +13,21 @@ from app.database import get_db
 from app.db import crud
 from app.db.models import User
 from app.deps import get_current_active_user, limiter, oauth2_scheme
-from app.schemas import RegisterRequest, LoginRequest, TokenResponse, ApiKeyResponse
+from app.schemas import Password, RegisterRequest, LoginRequest, TokenResponse, ApiKeyResponse
 from app.security import (
     hash_password, verify_password, create_access_token,
     generate_api_key, hash_api_key, decode_access_token,
-    generate_totp_secret, get_totp_uri, verify_totp,
+    generate_totp_secret, get_totp_uri, has_2fa, password_stamp, qr_svg, verify_totp,
 )
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+
+def _signed_in(user: User) -> TokenResponse:
+    token = create_access_token({
+        "sub": user.uid, "email": user.email, "role": user.role, "pw": password_stamp(user.hashed_password),
+    })
+    return TokenResponse(access_token=token, user_id=user.uid, email=user.email, role=user.role)
 
 
 # ── Register ───────────────────────────────────────────────────────────
@@ -28,6 +35,8 @@ router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
 @router.post("/register", response_model=TokenResponse)
 @limiter.limit("5/minute")
 async def register(request: Request, req: RegisterRequest = Body(...), db: AsyncSession = Depends(get_db, scope="function")):
+    if not settings.ALLOW_REGISTRATION:
+        raise HTTPException(status_code=403, detail="Registration is closed. Ask an administrator for an account.")
     existing = await crud.get_user_by_email(db, req.email)
     if existing:
         raise HTTPException(status_code=400, detail="Email already registered")
@@ -40,13 +49,7 @@ async def register(request: Request, req: RegisterRequest = Body(...), db: Async
         role="examiner",
     )
 
-    token = create_access_token({"sub": user.uid, "email": user.email, "role": user.role})
-    return TokenResponse(
-        access_token=token,
-        user_id=user.uid,
-        email=user.email,
-        role=user.role,
-    )
+    return _signed_in(user)
 
 
 # ── Login ──────────────────────────────────────────────────────────────
@@ -71,7 +74,7 @@ async def login(request: Request, req: LoginRequest = Body(...), db: AsyncSessio
         raise HTTPException(status_code=403, detail="Account is deactivated")
 
     # If 2FA is enabled, don't issue token yet — require TOTP verification
-    if user.twofa_secret:
+    if has_2fa(user):
         return LoginResponse(
             access_token=None,
             user_id=user.uid,
@@ -80,14 +83,7 @@ async def login(request: Request, req: LoginRequest = Body(...), db: AsyncSessio
             requires_2fa=True,
         )
 
-    token = create_access_token({"sub": user.uid, "email": user.email, "role": user.role})
-    return LoginResponse(
-        access_token=token,
-        user_id=user.uid,
-        email=user.email,
-        role=user.role,
-        requires_2fa=False,
-    )
+    return LoginResponse(**_signed_in(user).model_dump())
 
 
 # ── 2FA Login Verification ────────────────────────────────────────────
@@ -106,19 +102,16 @@ async def login_with_2fa(request: Request, req: TwoFALoginRequest = Body(...), d
     if not user or not verify_password(req.password, user.hashed_password):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
-    if not user.twofa_secret:
+    if not user.is_active:
+        raise HTTPException(status_code=403, detail="Account is deactivated")
+
+    if not has_2fa(user):
         raise HTTPException(status_code=400, detail="2FA is not enabled on this account")
 
     if not verify_totp(user.twofa_secret, req.totp_code):
         raise HTTPException(status_code=401, detail="Invalid 2FA code")
 
-    token = create_access_token({"sub": user.uid, "email": user.email, "role": user.role})
-    return TokenResponse(
-        access_token=token,
-        user_id=user.uid,
-        email=user.email,
-        role=user.role,
-    )
+    return _signed_in(user)
 
 
 # ── Logout ────────────────────────────────────────────────────────────
@@ -189,6 +182,7 @@ async def create_api_key_endpoint(
 class TwoFASetupResponse(BaseModel):
     secret: str
     otpauth_uri: str
+    qr_svg: str
     message: str = "Scan the QR code with your authenticator app, then verify with /auth/2fa/verify"
 
 
@@ -211,7 +205,7 @@ async def setup_2fa(
     Returns the secret and otpauth URI for QR code generation.
     2FA is NOT active until verified via POST /auth/2fa/verify.
     """
-    if current_user.twofa_secret:
+    if has_2fa(current_user):
         raise HTTPException(400, "2FA is already enabled. Disable it first.")
 
     secret = generate_totp_secret()
@@ -222,11 +216,13 @@ async def setup_2fa(
     # prefix with "pending:" until verified
     await crud.update_user_2fa(db, current_user, f"pending:{secret}")
 
-    return TwoFASetupResponse(secret=secret, otpauth_uri=uri)
+    return TwoFASetupResponse(secret=secret, otpauth_uri=uri, qr_svg=qr_svg(uri))
 
 
 @router.post("/2fa/verify", response_model=TwoFAStatusResponse)
+@limiter.limit("5/minute")
 async def verify_2fa_setup(
+    request: Request,
     req: TwoFAVerifyRequest,
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
@@ -242,7 +238,7 @@ async def verify_2fa_setup(
     secret = current_user.twofa_secret.replace("pending:", "", 1)
 
     if not verify_totp(secret, req.totp_code):
-        raise HTTPException(401, "Invalid TOTP code. Check your authenticator app.")
+        raise HTTPException(400, "Wrong code. Check your authenticator app.")  # 401 would sign the page out
 
     # Activate 2FA — store the confirmed secret
     await crud.update_user_2fa(db, current_user, secret)
@@ -251,21 +247,46 @@ async def verify_2fa_setup(
 
 
 @router.delete("/2fa", response_model=TwoFAStatusResponse)
+@limiter.limit("5/minute")
 async def disable_2fa(
+    request: Request,
     req: TwoFAVerifyRequest,
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(get_current_active_user),
 ):
     """Disable 2FA. Requires a valid TOTP code to confirm."""
-    if not current_user.twofa_secret or current_user.twofa_secret.startswith("pending:"):
+    if not has_2fa(current_user):
         raise HTTPException(400, "2FA is not enabled on this account.")
 
     if not verify_totp(current_user.twofa_secret, req.totp_code):
-        raise HTTPException(401, "Invalid TOTP code.")
+        raise HTTPException(400, "Wrong code.")
 
     await crud.update_user_2fa(db, current_user, None)
 
     return TwoFAStatusResponse(enabled=False, message="2FA has been disabled.")
+
+
+# ── Password ───────────────────────────────────────────────────────────
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: Password
+
+
+@router.post("/password", response_model=TokenResponse)
+@limiter.limit("5/minute")
+async def change_password(
+    request: Request,
+    req: PasswordChangeRequest,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(get_current_active_user),
+):
+    """Change the password. Ends every other session, and returns a new token for this one."""
+    if not verify_password(req.current_password, current_user.hashed_password):
+        raise HTTPException(400, "The current password is wrong")
+    current_user.hashed_password = hash_password(req.new_password)
+    await db.flush()
+    return _signed_in(current_user)
 
 
 # ── Profile ────────────────────────────────────────────────────────────
@@ -287,6 +308,6 @@ async def get_profile(current_user: User = Depends(get_current_active_user)):
         email=current_user.email,
         full_name=current_user.full_name,
         role=current_user.role,
-        has_2fa=bool(current_user.twofa_secret and not current_user.twofa_secret.startswith("pending:")),
+        has_2fa=has_2fa(current_user),
         has_api_key=bool(current_user.api_key_hash),
     )

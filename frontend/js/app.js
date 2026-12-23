@@ -61,6 +61,12 @@ async function authFetch(url, opts = {}) {
     return res;
 }
 
+/** The server's message as text. Validation errors arrive as a list. */
+function errorText(data, res) {
+    if (Array.isArray(data.detail)) return data.detail.map(d => d.msg.replace('Value error, ', '')).join('. ');
+    return data.detail || data.error || `Server error ${res.status}`;
+}
+
 /** Call the API and return its JSON. Throws an Error with the server's message. */
 async function api(path, opts = {}) {
     if (opts.body && !(opts.body instanceof FormData)) {
@@ -68,7 +74,7 @@ async function api(path, opts = {}) {
     }
     const res = await authFetch(API + path, opts);
     const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(typeof data.detail === 'string' ? data.detail : data.error || `Server error ${res.status}`);
+    if (!res.ok) throw new Error(errorText(data, res));
     return data;
 }
 
@@ -100,6 +106,7 @@ function updateAuthUI() {
         const user = Auth.getUser();
         userInfo.textContent = user?.email?.split('@')[0] || 'User';
         userInfo.style.display = 'inline';
+        document.getElementById('usersNav').hidden = user?.role !== 'admin';
         loginBtn.textContent = '↗ Logout';
         loginBtn.onclick = () => Auth.logout();
     } else {
@@ -108,6 +115,15 @@ function updateAuthUI() {
         loginBtn.onclick = () => showAuthModal();
     }
 }
+
+document.getElementById('userInfo').addEventListener('click', () => switchView('account'));
+
+function askForCode(show) {
+    document.getElementById('codeField').hidden = !show;
+    document.getElementById('authCode').value = '';
+    if (show) document.getElementById('authCode').focus();
+}
+document.getElementById('authEmail').addEventListener('input', () => askForCode(false));  // another account may not use 2FA
 
 // Auth form tabs
 document.querySelectorAll('.auth-tab').forEach(tab => {
@@ -119,6 +135,7 @@ document.querySelectorAll('.auth-tab').forEach(tab => {
         document.getElementById('nameField').style.display = isLogin ? 'none' : 'block';
         document.getElementById('authSubmit').textContent = isLogin ? 'Sign In' : 'Create Account';
         document.getElementById('authForm').dataset.mode = tab.dataset.mode;
+        askForCode(false);
         document.getElementById('authError').textContent = '';
     });
 });
@@ -138,8 +155,12 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
     submitBtn.textContent = 'Please wait...';
 
     try {
-        const endpoint = mode === 'login' ? '/auth/login' : '/auth/register';
+        let endpoint = mode === 'login' ? '/auth/login' : '/auth/register';
         const body = { email, password };
+        if (!document.getElementById('codeField').hidden) {
+            endpoint = '/auth/login/2fa';
+            body.totp_code = document.getElementById('authCode').value.trim();
+        }
         if (mode === 'register') {
             body.full_name = document.getElementById('authName').value.trim();
         }
@@ -153,12 +174,11 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
         const data = await res.json();
 
         if (!res.ok) {
-            throw new Error(data.detail || data.error || 'Authentication failed');
+            throw new Error(errorText(data, res));
         }
 
         if (data.requires_2fa) {
-            errEl.textContent = '2FA required — feature coming to UI soon. Contact admin.';
-            errEl.style.color = 'var(--amber)';
+            askForCode(true);
             return;
         }
 
@@ -173,7 +193,6 @@ document.getElementById('authForm').addEventListener('submit', async (e) => {
 
     } catch (err) {
         errEl.textContent = err.message;
-        errEl.style.color = '';
     } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = mode === 'login' ? 'Sign In' : 'Create Account';
@@ -194,6 +213,8 @@ function switchView(name) {
     if (view) view.classList.add('active');
     if (btn) btn.classList.add('active');
     if (name === 'cases') loadCases();
+    if (name === 'users') loadUsers();
+    if (name === 'account') loadAccount();
 }
 
 /* Header scroll effect */
@@ -838,6 +859,129 @@ async function fillCasePicker(data) {
     picker.append(...cases.map(c => el('option', { value: c.case_id, textContent: c.name })));
 }
 
+/* ═══ USERS (admins) ═══════════════════════════════════════ */
+const ROLES = ['viewer', 'reviewer', 'examiner', 'admin'];
+const roleOptions = selected => ROLES.map(r => el('option', { value: r, textContent: r, defaultSelected: r === selected }));
+document.getElementById('userForm').elements.role.append(...roleOptions('examiner'));
+
+async function loadUsers() {
+    let rows;
+    try {
+        rows = (await api('/admin/users')).map(userRow);
+    } catch (err) {
+        rows = [messageRow(`Could not load the users: ${err.message}`)];
+    }
+    document.getElementById('userTbody').replaceChildren(...rows);
+}
+
+function userRow(u) {
+    const self = u.user_id === Auth.getUser()?.user_id;
+    const path = `/admin/users/${u.user_id}`;
+    const change = async (action, url, opts) => {
+        try {
+            showTempPassword(await api(url, opts));
+        } catch (err) {
+            alert(`Could not ${action}: ${err.message}`);
+        }
+        loadUsers();
+    };
+    const role = el('select', { className: 'field', ariaLabel: `Role of ${u.email}`, disabled: self,
+        onchange: () => change('change the role', path, { method: 'PATCH', body: { role: role.value } }) }, ...roleOptions(u.role));
+    return el('tr', {},
+        el('td', { textContent: u.email }),
+        el('td', { textContent: u.full_name || '—' }),
+        el('td', {}, role),
+        el('td', { textContent: u.has_2fa ? 'On' : 'Off' }),
+        el('td', { textContent: u.is_active ? 'Active' : 'Disabled' }),
+        el('td', {}, ...(self ? ['You'] : [
+            el('button', { className: 'btn btn-ghost', textContent: u.is_active ? 'Disable' : 'Enable',
+                onclick: () => change('change the status', path, { method: 'PATCH', body: { is_active: !u.is_active } }) }),
+            ' ',
+            el('button', { className: 'btn btn-ghost', textContent: 'Reset sign-in', onclick: () => {
+                if (confirm(`Give ${u.email} a new password? This also turns off their two-factor sign-in and API key, and signs them out everywhere.`)) {
+                    change('reset the sign-in', `${path}/reset`, { method: 'POST' });
+                }
+            } })])));
+}
+
+function showTempPassword(user) {
+    const box = document.getElementById('tempPassword');
+    box.hidden = !user.temporary_password;
+    box.replaceChildren(`Temporary password for ${user.email}: `, el('code', { className: 'mono', textContent: user.temporary_password || '' }),
+        '. It is shown only once. Ask them to change it after signing in, by clicking their name at the top.');
+}
+
+document.getElementById('userForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target;
+    try {
+        showTempPassword(await api('/admin/users', { method: 'POST', body: Object.fromEntries(new FormData(form)) }));
+        form.reset();
+        loadUsers();
+    } catch (err) {
+        alert(`Could not add the user: ${err.message}`);
+    }
+});
+
+/* ═══ ACCOUNT ══════════════════════════════════════════════ */
+let twofaStep = 'start';  // start -> confirm, or disable when it is on
+
+async function loadAccount() {
+    const status = document.getElementById('twofaStatus');
+    try {
+        showTwofa((await api('/auth/profile')).has_2fa ? 'disable' : 'start');
+    } catch (err) {
+        status.textContent = `Could not load your account: ${err.message}`;
+    }
+}
+
+function showTwofa(step) {
+    twofaStep = step;
+    const form = document.getElementById('twofaForm');
+    form.reset();
+    form.elements.code.hidden = step === 'start';
+    form.elements.code.required = step !== 'start';
+    document.getElementById('twofaSetup').hidden = step !== 'confirm';
+    document.getElementById('twofaButton').textContent = { start: 'Turn on', confirm: 'Confirm', disable: 'Turn off' }[step];
+    document.getElementById('twofaStatus').textContent = step === 'disable'
+        ? 'On. Signing in needs your password and a code from your phone. If you lose the phone, an admin can reset it.'
+        : 'Off. Turn it on so a stolen password is not enough to sign in.';
+}
+
+document.getElementById('twofaForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const body = { totp_code: e.target.elements.code.value };
+    try {
+        if (twofaStep === 'start') {
+            const setup = await api('/auth/2fa/setup', { method: 'POST' });
+            document.getElementById('twofaQr').src = `data:image/svg+xml,${encodeURIComponent(setup.qr_svg)}`;
+            document.getElementById('twofaSecret').textContent = setup.secret;
+            showTwofa('confirm');
+        } else if (twofaStep === 'confirm') {
+            await api('/auth/2fa/verify', { method: 'POST', body });
+            showTwofa('disable');
+        } else {
+            await api('/auth/2fa', { method: 'DELETE', body });
+            showTwofa('start');
+        }
+    } catch (err) {
+        alert(err.message);
+    }
+});
+
+document.getElementById('passwordForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const { current, next } = e.target.elements;
+    try {
+        const data = await api('/auth/password', { method: 'POST', body: { current_password: current.value, new_password: next.value } });
+        Auth.setToken(data.access_token);
+        e.target.reset();
+        alert('Password changed.');
+    } catch (err) {
+        alert(`Password not changed: ${err.message}`);
+    }
+});
+
 /* ═══ UTILITIES ════════════════════════════════════════════ */
 function verdictColor(v) {
     return {
@@ -858,6 +1002,7 @@ function scoreGradient(s) {
 updateAuthUI();
 if (Auth.isLoggedIn()) {
     loadHistory();
+    api('/auth/profile').then(p => { Auth.setUser(p); updateAuthUI(); }).catch(() => {});  // an admin may have changed the role
 } else {
     showAuthModal();
 }

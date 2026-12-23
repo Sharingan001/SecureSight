@@ -230,6 +230,11 @@ final = 0.60 × max_face_score + 0.40 × avg_all_faces_score
 |--------|----------|-------------|-------|
 | `POST` | `/auth/login` | Get JWT token | `10/min` |
 | `POST` | `/auth/register` | Create account | `5/min` |
+| `POST` | `/auth/login/2fa` | Get JWT token with a two-factor code | `5/min` |
+| `POST` | `/auth/password` | Change your password, signs out other devices | `5/min` |
+| `GET` `POST` | `/admin/users` | List or add users (admin) | |
+| `PATCH` | `/admin/users/{id}` | Change role, disable or enable (admin) | |
+| `POST` | `/admin/users/{id}/reset` | New temporary password, two-factor off (admin) | |
 | `GET` | `/health` | Health + GPU status | |
 | `GET` | `/ready` | 503 if the database or queue is down | |
 | `POST` | `/analyze` | Upload + analyze media | `20/hour` |
@@ -258,7 +263,11 @@ curl http://localhost:8000/api/v1/ready
 curl http://localhost:8000/api/v1/health   # shows the GPU
 python scripts/smoke_test.py http://localhost:8000 image.jpg   # sends a real photo through
 
-# 4. Access
+# 4. Make yourself the administrator. Prints a temporary password if the account is new
+docker compose exec api python -m app.make_admin you@example.com
+#    Locked out? Add --reset for a new password with two-factor sign-in turned off
+
+# 5. Access
 # Dashboard : http://localhost:8000
 # API docs  : http://localhost:8000/docs
 # MinIO UI  : http://localhost:9001
@@ -290,6 +299,7 @@ DEVICE=cuda                 # auto | cuda | cpu
 USE_FP16=true               # FP16 inference (2× GPU speed)
 USE_TTA=true                # Test-Time Augmentation
 JWT_SECRET=<32-hex-bytes>   # Enforced Minimum Entropy
+ALLOW_REGISTRATION=true     # false: only an admin can add users
 MAX_UPLOAD_MB=500
 THRESH_LIKELY_FAKE=85.0     # Above = CONFIRMED_FAKE
 ```
@@ -304,6 +314,8 @@ THRESH_LIKELY_FAKE=85.0     # Above = CONFIRMED_FAKE
 | `examiner` | Upload + analyze + manage own cases |
 | `reviewer` | Read-only all analyses |
 | `viewer` | Read-only own analyses |
+
+By default anyone who can open the site can register, as an `examiner`. Before others can reach it, set `ALLOW_REGISTRATION=false` in `.env` and run `docker compose up -d`. Admins then add people under **Users**.
 
 ---
 

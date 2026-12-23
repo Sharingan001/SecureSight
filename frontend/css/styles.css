@@ -195,7 +195,7 @@ body {
 }
 
 .nav-item {
-    padding: 8px 20px;
+    padding: 8px 14px;
     border-radius: 9px;
     font-size: 0.87rem;
     font-weight: 500;
@@ -220,6 +220,7 @@ body {
 
 .header-actions {
     display: flex;
+    white-space: nowrap;
     align-items: center;
     gap: 12px;
 }
@@ -1248,36 +1249,6 @@ body {
 
 /* ═══ RESPONSIVE ═══════════════════════════════════════════ */
 @media (max-width: 1024px) {
-    .results-layout {
-        grid-template-columns: 1fr;
-    }
-
-    .features {
-        grid-template-columns: repeat(2, 1fr);
-    }
-}
-
-@media (max-width: 768px) {
-    .container {
-        padding: 0 1.2rem;
-    }
-
-    .header {
-        padding: 0 1.2rem;
-    }
-
-    .features {
-        grid-template-columns: 1fr;
-    }
-
-    .pipeline-list {
-        grid-template-columns: 1fr;
-    }
-
-    .progress-steps {
-        grid-template-columns: repeat(2, 1fr);
-    }
-
     .header {
         flex-wrap: wrap;
         height: auto;
@@ -1303,6 +1274,36 @@ body {
 
     .main {
         padding-top: 124px;
+    }
+
+    .results-layout {
+        grid-template-columns: 1fr;
+    }
+
+    .features {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 768px) {
+    .container {
+        padding: 0 1.2rem;
+    }
+
+    .header {
+        padding-inline: 1.2rem;
+    }
+
+    .features {
+        grid-template-columns: 1fr;
+    }
+
+    .pipeline-list {
+        grid-template-columns: 1fr;
+    }
+
+    .progress-steps {
+        grid-template-columns: repeat(2, 1fr);
     }
 }
 
@@ -1437,6 +1438,10 @@ body {
 /* ═══ Header Auth Elements ═════════════════════════════════ */
 
 .user-info {
+    border: none;
+    background: none;
+    cursor: pointer;
+    font-family: inherit;
     font-size: 0.8rem;
     color: var(--accent);
     font-weight: 500;
@@ -1507,6 +1512,19 @@ body {
     margin-top: 1rem;
     font-size: 0.82rem;
     color: var(--text-300);
+}
+
+.qr {
+    display: block;
+    width: 200px;
+    margin: 1rem 0;
+    background: #fff;
+    border-radius: var(--radius-md);
+}
+
+.data-table .btn {
+    padding: 0.4rem 0.8rem;
+    font-size: 0.8rem;
 }
 
 .result-notes p + p {

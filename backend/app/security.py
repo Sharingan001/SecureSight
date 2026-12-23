@@ -34,7 +34,24 @@ def hash_password(plain: str) -> str:
 
 def verify_password(plain: str, hashed: str) -> bool:
     """Verify a password against its bcrypt hash."""
+    if len(plain.encode("utf-8")) > 72:  # bcrypt raises on these, and none can have been saved
+        return False
     return bcrypt.checkpw(plain.encode("utf-8"), hashed.encode("utf-8"))
+
+
+def password_stamp(hashed: str) -> str:
+    """Put in every token, so changing the password ends all sessions started before."""
+    return hashlib.sha256(hashed.encode()).hexdigest()[:16]
+
+
+def reset_credentials(user) -> str:
+    """Give the user a temporary password, and drop their 2FA, API key and sessions."""
+    # shortcut: whoever resets knows this password until the user changes it; force a change at first sign-in if that matters
+    password = f"Aa1!{secrets.token_urlsafe(12)}"
+    user.hashed_password = hash_password(password)
+    user.twofa_secret = None
+    user.api_key_hash = None
+    return password
 
 
 # ── JWT ────────────────────────────────────────────────────────────────
@@ -80,6 +97,17 @@ def generate_totp_secret() -> str:
     """Generate a TOTP secret for 2FA enrollment."""
     import pyotp
     return pyotp.random_base32()
+
+
+def has_2fa(user) -> bool:
+    """A "pending:" secret was never confirmed with a code, so it must not count."""
+    return bool(user.twofa_secret and not user.twofa_secret.startswith("pending:"))
+
+
+def qr_svg(text: str) -> str:
+    from reportlab.graphics import renderSVG
+    from reportlab.graphics.barcode import createBarcodeDrawing
+    return renderSVG.drawToString(createBarcodeDrawing("QR", value=text, width=200, height=200))
 
 
 def get_totp_uri(secret: str, email: str) -> str:
