@@ -4,167 +4,134 @@
 <img src="./frontend/assets/banner.svg" width="100%" alt="SecureSight Banner"/>
 
 <p>
-  <img src="https://img.shields.io/badge/Status-Beta-f59e0b?style=for-the-badge"/>
-  <img src="https://img.shields.io/badge/GPU-NVIDIA%20CUDA-76b900?style=for-the-badge&logo=nvidia&logoColor=white"/>
-  <img src="https://img.shields.io/badge/Pipelines-11%20Active-f59e0b?style=for-the-badge&logo=apachespark&logoColor=white"/>
+  <img src="https://img.shields.io/badge/Status-Beta-f59e0b?style=for-the-badge" alt="Status: beta"/>
+  <img src="https://img.shields.io/badge/GPU-NVIDIA%20optional-76b900?style=for-the-badge&logo=nvidia&logoColor=white" alt="NVIDIA GPU optional"/>
+  <a href="https://github.com/Sharingan001/SecureSight/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Sharingan001/SecureSight/ci.yml?branch=main&style=for-the-badge&label=Checks" alt="Result of the automatic checks"/></a>
 </p>
 <p>
-  <img src="https://img.shields.io/badge/Python-3.12-3776ab?style=for-the-badge&logo=python&logoColor=white"/>
-  <img src="https://img.shields.io/badge/FastAPI-0.168-009688?style=for-the-badge&logo=fastapi&logoColor=white"/>
-  <img src="https://img.shields.io/badge/PyTorch-2.x-ee4c2c?style=for-the-badge&logo=pytorch&logoColor=white"/>
-  <img src="https://img.shields.io/badge/Docker-Compose-2496ed?style=for-the-badge&logo=docker&logoColor=white"/>
-  <img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge"/>
-</p>
-<p>
-  <img src="https://img.shields.io/badge/Chain%20of%20Custody-SHA--256%20%2B%20SHA--512-8b5cf6?style=for-the-badge"/>
+  <img src="https://img.shields.io/badge/Python-3.12-3776ab?style=for-the-badge&logo=python&logoColor=white" alt="Python 3.12"/>
+  <img src="https://img.shields.io/badge/FastAPI-0.168-009688?style=for-the-badge&logo=fastapi&logoColor=white" alt="FastAPI 0.168"/>
+  <img src="https://img.shields.io/badge/PyTorch-2.16-ee4c2c?style=for-the-badge&logo=pytorch&logoColor=white" alt="PyTorch 2.16"/>
+  <img src="https://img.shields.io/badge/Docker-Compose-2496ed?style=for-the-badge&logo=docker&logoColor=white" alt="Docker Compose"/>
+  <img src="https://img.shields.io/badge/License-MIT-yellow?style=for-the-badge" alt="MIT license"/>
 </p>
 
 <br/>
 
-> **Deepfake detection** for cyber labs and digital investigators.
-> 11 AI + forensic pipelines · GPU-accelerated · PDF reports · Chain of custody
->
-> **Beta: do not rely on a result alone.** On 376 images it had never seen, it caught 75% of the fakes (77% of face swaps) and called 4% of real photos fake. It has never been measured on deepfake videos or audio. See the [roadmap](ROADMAP.md).
+**Finds AI-generated images, face swaps and edited photos, and writes a PDF report with a chain of custody.**
 
-<br/>
+> **Beta: do not rely on a result alone.** It misses about 1 in 4 fakes, and has never been measured on deepfake videos or audio. See [Accuracy](#-accuracy) and the [roadmap](ROADMAP.md).
 
-[🚀 Quick Start](#-quick-start) · [✨ Key Features & Optimizations](#-key-features--optimizations) · [🔬 Pipelines](#-detection-pipelines) · [🤖 AI Models](#-ai-models) · [📡 API](#-api-reference) · [🐳 Docker](#-docker-deployment) 
+[🚀 Quick start](#-quick-start) · [🎯 Accuracy](#-accuracy) · [🔬 How it works](#-how-it-works) · [⚙️ Settings](#️-settings) · [🔐 Roles](#-roles-and-security) · [📡 API](#-api) · [🛠️ Development](#️-development)
 
 </div>
 
 ---
 
-## 🎯 What is SecureSight?
+## ✨ What it does
 
-SecureSight is a **forensic analysis platform** that analyzes images and videos to detect deepfakes, AI-generated content, and digital manipulation. Every analysis records file hashes and a chain of custody log. It has not been certified against ISO 27037 or any other standard.
+- **Checks photos and videos** with 11 detectors for a photo and up to 14 for a video, and gives one score from 0 to 100.
+- **Shows its evidence:** the score of every detector, which ones could not run, the face that looked swapped, and maps of possible edits.
+- **Writes a PDF report** with SHA-256 and SHA-512 hashes and a log of who handled the file and when.
+- **Organises the work:** cases with evidence, notes and a status, a searchable history, and several uploads at once.
+- **Manages people:** four roles, two-factor sign-in, and an admin screen for users.
 
-```
-Upload Image/Video  →  11 Parallel Pipelines  →  Ensemble Verdict  →  PDF Report
-       ↓                      ↓                         ↓                    ↓
-  SHA-256/512 hash      GPU-accelerated            0-100 score            Custody log
-  Chain of custody    Face swap + ELA +            + verdict             ReportLab PDF
-  Evidence ID         Copy-Move + more             in < 20 seconds       + Overlays
-```
+A photo takes about 3 seconds on a processor and about 1 second on an RTX 4050, once the models are loaded.
+
+SecureSight has not been certified against ISO 27037 or any other standard.
 
 ---
 
-## ✨ Key Features & Optimizations
+## 🚀 Quick start
 
-We have meticulously engineered SecureSight for maximum performance, security, and reliability. Here is a breakdown of our latest architectural achievements:
+You need [Docker](https://docs.docker.com/get-docker/), about 8 GB of memory for the app, and room for a 2 GB model download. An NVIDIA GPU is optional and needs driver 580 or newer.
+
+```bash
+# 1. Get the code and make your settings file
+git clone https://github.com/Sharingan001/SecureSight.git && cd SecureSight
+cp .env.example .env
+```
+
+Now open `.env` and set `JWT_SECRET`, `POSTGRES_PASSWORD` and `MINIO_SECRET_KEY`. Put the same database password in `DATABASE_URL`. The app refuses to start with the example `JWT_SECRET`.
+
+```bash
+# 2. Start it. The database is created or upgraded automatically
+docker compose up -d --build
+#    No NVIDIA GPU? Use this instead:
+#    docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
+
+# 3. Check it: database and queue should both say "ok"
+curl http://localhost:8000/api/v1/ready
+curl http://localhost:8000/api/v1/health                       # shows the GPU
+python scripts/smoke_test.py http://localhost:8000 image.jpg   # sends a real photo through
+
+# 4. Make yourself the administrator. Prints a temporary password if the account is new
+docker compose exec api python -m app.make_admin you@example.com
+#    Locked out? Add --reset for a new password with two-factor sign-in turned off
+```
+
+Then open **http://localhost:8000**. The API documentation is at `/docs`, and the file storage at http://localhost:9001.
+
+**Good to know**
+- The first analysis is slow because it downloads the AI models. They are kept in the `models` volume.
+- The worker runs two processes. Each needs up to 4 GB of memory, plus about 2 GB on the GPU. With less, set `--concurrency=1` in `docker-compose.yml`.
+- **Before other people can reach it,** set `ALLOW_REGISTRATION=false` in `.env` and run `docker compose up -d`. Otherwise anyone who can open the site can register and upload. It also needs HTTPS in front, which is not included yet.
+- Coming from an older version? The app no longer runs as root, so hand it the existing folders once:
+  `docker compose run --rm --user root --no-deps api chown -R app /tmp/securesight`
 
 <details>
-<summary><b>🛡️ Security & Integrity (Click to expand)</b></summary>
+<summary><b>What each container does</b></summary>
 
-- **Magic Byte Validation:** Files are verified by their binary signatures, preventing malicious uploads masking as images/videos.
-- **EXIF Input Sanitization:** Robust protection against XSS and NoSQL injection by sanitizing all EXIF data extracted from attacker-controlled inputs.
-- **JWT Entropy Validation:** Fails fast on weak production secrets, ensuring enterprise-grade cryptographic security.
-- **Strict Rate Limiting:** Implemented `slowapi` to prevent GPU queue flooding, scraping, and brute-force attacks across all key endpoints (`/analyze`, `/history`, `/auth`).
-</details>
+| Container | Port | Purpose |
+|-----------|------|---------|
+| `securesight-api` | `8000` | Website and API |
+| `securesight-worker` | — | Runs the analyses |
+| `securesight-beat` | — | Starts the hourly cleanup of local copies |
+| `securesight-migrate` | — | Upgrades the database, then exits |
+| `securesight-db` | `5432`, this machine only | PostgreSQL 16 |
+| `securesight-redis` | `6379`, this machine only | Redis 7, the queue |
+| `securesight-minio` | `9000/9001`, this machine only | Evidence storage: a [maintained fork](https://github.com/pgsty/minio) of MinIO, whose original images were withdrawn |
 
-<details>
-<summary><b>⚡ Performance & Scalability (Click to expand)</b></summary>
-
-- **SHA-256 Deduplication (Zero-Shot Cache):** Re-uploading a file you already analyzed instantly returns your cached GPU analysis results, bypassing redundant pipeline execution and saving massive compute.
-- **Database Optimization:** 18+ targeted indexes drastically speed up queries on high-traffic tables.
-- **Smart Celery Retries:** Differentiates between transient infrastructure errors and invalid files, preventing infinite retry loops on corrupt uploads.
-- **Automated Disk Cleanup:** A background `Celery Beat` task scrubs stale local files hourly, preventing disk exhaustion in high-volume deployments.
-</details>
-
-<details>
-<summary><b>🧠 Advanced AI Architecture (Click to expand)</b></summary>
-
-- **Real-Time Progress WebSockets:** Users see granular live progress (preprocessing → pipelines → visuals → report) fetched directly from Redis and Celery states.
-- **XceptionNet Architecture Fixes:** Restored the original 8-block middle flow and added critical `Dropout(0.2)` regularization to prevent overfitting on complex deepfakes.
-- **Admin Stats Dashboard:** Provides real-time aggregations (total analyses, verdict distribution, average processing time, and 7-day trends) using highly optimized queries.
 </details>
 
 ---
 
-## 🏗️ Architecture
+## 🎯 Accuracy
+
+Measured with the whole app on 376 images that were not used for training (199 real, 177 fake). The table shows how many were called LIKELY_FAKE or worse.
+
+| | Original file | At WhatsApp quality |
+|---|---|---|
+| Face swaps | 77% | 73% |
+| Edited faces | 55% | 50% |
+| Stable Diffusion images | 67% | 44% |
+| Qwen images | 100% | 82% |
+| **All fakes** | **75%** | **63%** |
+| **Real photos, wrongly** | **4%** | **1%** |
+
+Another 7% of the real photos were called SUSPICIOUS (4% at WhatsApp quality).
+
+**What this does not tell you**
+- All 60 face swaps came from one tool. Others may be harder to catch.
+- Deepfake videos, voices and lip-sync have never been measured.
+- If the app finds no face, it cannot check for a swap. That happened in 6 of the 60 swaps.
+- A low score is no proof that a photo is real.
+
+---
+
+## 🔬 How it works
 
 ```
-┌──────────────────────────────────────────────────────────────────────────┐
-│                         SecureSight Platform                              │
-│                                                                           │
-│  Frontend ──JWT/API Key──→  FastAPI (Uvicorn)  ──Celery.delay()──→ Worker│
-│  HTML/CSS/JS             /analyze /results /auth /health                  │
-│                                                                           │
-│  ┌──────────────────────────────────────────────────────────────────┐    │
-│  │  Celery Worker (GPU)                                              │    │
-│  │                                                                   │    │
-│  │  PREPROCESSOR ── Face detection (MTCNN + Haar) + video sampling  │    │
-│  │        ↓ face crops                    ↓ full image              │    │
-│  │  ┌─────────────────┐         ┌─────────────────────────────┐    │    │
-│  │  │  FACE MODELS     │         │  FULL-IMAGE MODELS           │    │    │
-│  │  │  Face-swap model │         │  Main detector (HuggingFace) │    │    │
-│  │  │  Raises the score│         │  ELA · Copy-Move · JPEG Ghost│    │    │
-│  │  │  XceptionNet     │         │  EXIF · Noise · Shadow/Light │    │    │
-│  │  │  Eye Reflection  │         └──────────────┬──────────────┘    │    │
-│  │  │  Frequency/FFT   │                        │                   │    │
-│  │  │  Biometric Mesh  │                        │                   │    │
-│  │  └────────┬─────────┘                        │                   │    │
-│  │           └─────────────────┬────────────────┘                   │    │
-│  │                             ↓                                    │    │
-│  │           ENSEMBLE SCORER  (60/40 worst-face/avg)                │    │
-│  │           Weighted average led by the main AI model              │    │
-│  │           5-tier verdict: AUTHENTIC → CONFIRMED_FAKE             │    │
-│  │                             ↓                                    │    │
-│  │           Flagged face + ELA overlay + PDF report                │    │
-│  └──────────────────────────────────────────────────────────────────┘    │
-│                                                                           │
-│  PostgreSQL (18+ indexes) · Redis (queue) · MinIO S3 · NVIDIA CUDA      │
-└──────────────────────────────────────────────────────────────────────────┘
+Upload  →  Hash and store  →  Find faces  →  Run the detectors  →  Score and verdict  →  PDF report
 ```
 
----
+The website and API (FastAPI) put each upload in a queue (Redis). A Celery worker analyses it, PostgreSQL keeps the results, and MinIO keeps the files.
 
-## 🔬 Detection Pipelines
+### Two AI models decide most of the result
 
-### Tier 1 — Deep Learning (Primary)
+**1. Main AI detector** looks at the whole image for signs of AI generation. It is the [haywoodsloan](https://huggingface.co/haywoodsloan/ai-image-detector-dev-deploy) model and carries about 90% of the average for a photo. For a video, 5 frames are scored and the middle score counts. If this model cannot run, the analysis fails instead of giving a verdict.
 
-| # | Pipeline | Model | AUC | Weight |
-|---|----------|-------|-----|--------|
-| 1 | **Face-Swap Detector** | Perception Encoder ViT-L, retrained for SecureSight | 0.96 on face swaps it had never seen | raises the score, not averaged |
-| 2 | **Main AI Detector** | haywoodsloan (HuggingFace), sets about 90% of a photo's average | — | 3.00 |
-| 3 | **XceptionNet** | Depthwise Separable CNN (8-Block Middle Flow) | Random init | 0.12 |
-
-### Tier 2 — Image Forensics — Combined weight: 0.14
-
-| # | Pipeline | Technique | Weight |
-|---|----------|-----------|--------|
-| 4 | **ELA** | Re-compress Q95/Q75, compute pixel diff | 0.05 |
-| 5 | **Copy-Move** | ORB 3000 kpts → FLANN → RANSAC geometric verify | 0.03 |
-| 6 | **JPEG Ghost** | Compression sweep Q50-100, block-level splicing detect | 0.03 |
-| 7 | **EXIF Metadata** | Software tags (Photoshop/FaceApp), thumbnail mismatch | 0.03 |
-
-### Tier 3 — Physical Consistency — Combined weight: 0.03
-
-| # | Pipeline | Technique | Weight |
-|---|----------|-----------|--------|
-| 8 | **Eye Reflection** | Corneal specular NCC comparison L/R eyes | 0.03 |
-| 9 | **Shadow/Lighting** | Sobel gradient multi-quadrant light direction | 0.00 |
-| 10 | **Noise Pattern** | Sensor noise residual via NlMeansDenoising | 0.00 |
-
-### Tier 4 — Advanced Analysis — Combined weight: 0.15
-
-| # | Pipeline | Technique | Weight |
-|---|----------|-----------|--------|
-| 11 | **Frequency Domain** | 2D FFT azimuthal avg + 8×8 DCT block energy | 0.04 |
-| 12 | **Biometric Mesh** | MediaPipe 468-pt face mesh — EAR, symmetry, blink | 0.03 |
-| 13 | **Audio Deepfake** | MFCC delta, spectral flatness, vocoder artifact | 0.04 |
-| 14 | **Lip-Sync** | Audio-visual Pearson correlation via mouth mesh | 0.04 |
-
----
-
-## 🤖 AI Models
-
-### Face-Swap Detector (trained for SecureSight)
-
-- **Base:** [Meta's Perception Encoder](https://huggingface.co/timm/vit_pe_core_large_patch14_336.fb) (Apache 2.0), 1.2 GB, downloaded on first use.
-- **Retrained:** its LayerNorms and the last layer, 106,498 numbers in `backend/weights/face_swap_v1.safetensors`.
-- **Training data:** 39,804 real adult faces from [FairFace](https://huggingface.co/datasets/HuggingFaceM4/FairFace) (Kärkkäinen and Joo, CC BY 4.0), and fakes made by blending each face with a changed copy of itself. No deepfake dataset was used.
-- **Speed:** about 1.2 s per face on a processor, 0.04 s on an RTX 4050. It checks up to 10 faces in a photo and 5 frames in a video.
-- **Train it again:** see `backend/training/face_swap/train.py`.
+**2. Face-swap detector** looks at each face. It was trained for SecureSight. It is not averaged in: a suspicious face raises the final score on its own.
 
 | Face-swap score | Final verdict is at least |
 |-----------------|---------------------------|
@@ -172,164 +139,150 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 | 0.35 – 0.60 | SUSPICIOUS |
 | above 0.60 | LIKELY_FAKE |
 
-### XceptionNet (Optimized)
-
-```python
-Architecture: XceptionNet
-  ├── 8-Block Middle Flow (Restored from 4-block for complex forgery detection)
-  └── Custom classifier head:
-      ├── Dropout(0.2)  # Critical regularization added to prevent overfitting
-      └── Linear(2048 → 2)
-```
-
-### Scoring
-
-The final score is a weighted average of the pipelines that ran, unless the face-swap detector
-raises it (see above). The `haywoodsloan` model carries about 90% of that average for a photo; on videos it scores 5 frames and the median counts. If it cannot run, the
-analysis fails instead of giving a verdict.
-
-| Main model score | Result on its own |
-|------------------|-------------------|
-| below 0.04 | LIKELY_AUTHENTIC |
-| 0.04 – 0.5 | SUSPICIOUS or higher |
-| above 0.5 | LIKELY_FAKE |
+It checks up to 10 faces in a photo, and 5 frames of a video.
 
 One model alone never gives AUTHENTIC or CONFIRMED_FAKE.
 
-**Known limits:** about 1 in 4 fakes is missed, so a low score does not prove a photo is real. All 60 face swaps in the test
-came from one tool; others may be harder to catch. A face the app cannot find (about 1 in 10 of those swaps) is not checked for swapping.
+### Twelve smaller checks add detail
+
+Together they can move a photo's score by less than 10 points, because none of them told fakes from real photos reliably on its own.
+
+| Group | Check | What it compares | Weight |
+|-------|-------|------------------|--------|
+| Image | Error level analysis | How areas react to being saved again | 0.05 |
+| | Copy-move | Areas copied within the image | 0.03 |
+| | JPEG ghost | Areas saved at a different quality | 0.03 |
+| | EXIF metadata | Editing software, dates and thumbnail | 0.03 |
+| Physical | Eye reflection | Highlights in the left and right eye | 0.03 |
+| | Shadow and lighting | Direction of the light | 0.02 |
+| | Noise pattern | Sensor noise across the image | 0.02 |
+| Face | Frequency | Fine detail that AI images often lack | 0.04 |
+| | Face mesh | Symmetry and geometry of the face | 0.03 |
+| Video only | Temporal | Flicker between frames | 0.04 |
+| | Audio | Signs of a synthetic voice | 0.04 |
+| | Lip-sync | Mouth movement against the sound | 0.04 |
+
+The main detector's weight is 3.00. Checks that cannot run are left out and listed with the result; they never count as "authentic".
+
+### Verdicts
+
+| Score | Verdict | Meaning |
+|-------|---------|---------|
+| 0 – 15 | 🟢 AUTHENTIC | No sign of manipulation was found |
+| 15 – 35 | 🟡 LIKELY_AUTHENTIC | Probably real, minor anomalies |
+| 35 – 60 | 🟠 SUSPICIOUS | Needs a closer look |
+| 60 – 85 | 🔴 LIKELY_FAKE | Strong signs of manipulation |
+| 85 – 100 | ⛔ CONFIRMED_FAKE | Several detectors agree strongly. Still not proof |
+
+<details>
+<summary><b>How the face-swap detector was trained</b></summary>
+
+- **Base:** [Meta's Perception Encoder](https://huggingface.co/timm/vit_pe_core_large_patch14_336.fb) (Apache 2.0), 1.2 GB, downloaded on first use at a fixed version.
+- **Retrained:** its LayerNorms and the last layer, 106,498 numbers in `backend/weights/face_swap_v1.safetensors`.
+- **Training data:** 39,804 real adult faces from [FairFace](https://huggingface.co/datasets/HuggingFaceM4/FairFace) (Kärkkäinen and Joo, CC BY 4.0), and fakes made by blending each face with a changed copy of itself. No deepfake dataset was used.
+- **Train it again:** see `backend/training/face_swap/train.py`.
+
+</details>
 
 ---
 
-## ⚖️ Verdict System
+## ⚙️ Settings
 
-```
-Score Range    Verdict              Meaning
-───────────    ─────────────────    ─────────────────────────────
- 0 – 15       🟢 AUTHENTIC           High confidence — genuinely real
-15 – 35       🟡 LIKELY_AUTHENTIC    Probably real, minor anomalies
-35 – 60       🟠 SUSPICIOUS          Significant anomalies detected
-60 – 85       🔴 LIKELY_FAKE         Strong manipulation indicators
-85 – 100      ⛔ CONFIRMED_FAKE      Near-certain deepfake / AI generated
-```
+Set these in `.env`. [`.env.example`](.env.example) explains all of them.
 
-**Ensemble Fusion Formula:**
-```
-final = 0.60 × max_face_score + 0.40 × avg_all_faces_score
-```
+| Setting | Default | Meaning |
+|---------|---------|---------|
+| `JWT_SECRET` | none, required | Signs the sign-in tokens. Use a long random value |
+| `ALLOW_REGISTRATION` | `true` | `false`: only an admin can add people |
+| `JWT_EXPIRE_MINUTES` | `1440` | How long a sign-in lasts |
+| `DEVICE` | `auto` | `cuda` or `cpu` to force one |
+| `MAX_UPLOAD_MB` | `500` | Largest file |
+| `VIDEO_SAMPLE_FPS` | `2.0` | Frames taken per second of video |
+| `MAX_VIDEO_FRAMES` | `120` | Most frames taken from one video |
+| `DEBUG` | `false` | Development only: turns off the `JWT_SECRET` strength check |
 
 ---
 
-## 📡 API Reference
+## 🔐 Roles and security
 
-**Base URL:** `http://localhost:8000/api/v1`
+| Role | Can do |
+|------|--------|
+| `admin` | Everything: users, all analyses, statistics |
+| `examiner` | Upload, analyse and manage their own cases |
+| `reviewer` | See all analyses |
+| `viewer` | See their own analyses |
 
-| Method | Endpoint | Description | Limit |
-|--------|----------|-------------|-------|
-| `POST` | `/auth/login` | Get JWT token | `10/min` |
-| `POST` | `/auth/register` | Create account | `5/min` |
-| `POST` | `/auth/login/2fa` | Get JWT token with a two-factor code | `5/min` |
-| `POST` | `/auth/password` | Change your password, signs out other devices | `5/min` |
+People who register themselves become an `examiner`. Admins add people and change roles under **Users**.
+
+- Two-factor sign-in with an authenticator app, under **Your account**.
+- Changing your password signs out your other devices.
+- Uploads are checked by their real file type, not only their name, and are processed without root rights.
+- Uploads, sign-ins and searches are limited per IP address.
+- Uploading the same file again returns your earlier result.
+
+---
+
+## 📡 API
+
+Base address: `http://localhost:8000/api/v1`. The full list with examples is at `/docs`.
+
+Sign in with `Authorization: Bearer <token>`, or make a key at `/auth/api-key` and send it as `X-API-Key`.
+
+| Method | Address | Purpose | Limit |
+|--------|---------|---------|-------|
+| `POST` | `/auth/register` | Create an account | 5/min |
+| `POST` | `/auth/login` | Sign in | 10/min |
+| `POST` | `/auth/login/2fa` | Finish signing in with a two-factor code | 5/min |
+| `POST` | `/auth/password` | Change your password | 5/min |
+| `POST` | `/auth/api-key` | Make an API key | |
+| `POST` | `/analyze` | Upload a photo or video | 20/hour |
+| `GET` | `/results/{id}/progress` | How far the analysis is | |
+| `GET` | `/results/{id}` | The result | |
+| `GET` | `/results/{id}/report` | The PDF report | |
+| `GET` | `/results/{id}/custody` | The chain of custody | |
+| `DELETE` | `/results/{id}` | Delete an analysis | |
+| `GET` | `/history` | Search your analyses | 60/min |
+| `GET` `POST` | `/cases` | List or create cases | |
+| `GET` `PUT` | `/cases/{id}` | Read or change a case | |
+| `GET` `POST` | `/cases/{id}/evidence`, `/cases/{id}/notes` | Evidence and notes of a case | |
 | `GET` `POST` | `/admin/users` | List or add users (admin) | |
-| `PATCH` | `/admin/users/{id}` | Change role, disable or enable (admin) | |
+| `PATCH` | `/admin/users/{id}` | Change a role, disable or enable (admin) | |
 | `POST` | `/admin/users/{id}/reset` | New temporary password, two-factor off (admin) | |
-| `GET` | `/health` | Health + GPU status | |
+| `GET` | `/admin/stats` | Statistics (admin) | 30/min |
+| `GET` | `/health` | Status and GPU | |
 | `GET` | `/ready` | 503 if the database or queue is down | |
-| `POST` | `/analyze` | Upload + analyze media | `20/hour` |
-| `GET` | `/results/{id}/progress` | Real-time analysis progress | |
-| `GET` | `/results/{id}` | Get analysis result | |
-| `GET` | `/results/{id}/report` | Download PDF report | |
-| `GET` | `/admin/stats` | Admin dashboard data | `30/min` |
-| `GET` | `/history` | Analysis history | `60/min` |
 
 ---
 
-## 🐳 Docker Deployment
+## 🛠️ Development
 
 ```bash
-# 1. Clone and configure
-git clone https://github.com/Sharingan001/SecureSight.git && cd SecureSight
-cp .env.example .env   # Set JWT_SECRET, both passwords, and the same password in DATABASE_URL
-
-# 2. Build and launch. The database is created or upgraded automatically.
-docker compose up -d --build
-#    No NVIDIA GPU? Use this instead:
-#    docker compose -f docker-compose.yml -f docker-compose.cpu.yml up -d --build
-
-# 3. Verify: database and queue should both say "ok"
-curl http://localhost:8000/api/v1/ready
-curl http://localhost:8000/api/v1/health   # shows the GPU
-python scripts/smoke_test.py http://localhost:8000 image.jpg   # sends a real photo through
-
-# 4. Make yourself the administrator. Prints a temporary password if the account is new
-docker compose exec api python -m app.make_admin you@example.com
-#    Locked out? Add --reset for a new password with two-factor sign-in turned off
-
-# 5. Access
-# Dashboard : http://localhost:8000
-# API docs  : http://localhost:8000/docs
-# MinIO UI  : http://localhost:9001
+pip install -r backend/requirements.txt -c backend/constraints.txt
+pip install --no-deps facenet-pytorch==2.6.0
+cd backend && python -m pytest tests -q
 ```
 
-| Container | Port | Purpose |
-|-----------|------|---------|
-| `securesight-api` | `8000` | FastAPI + Frontend + Static files |
-| `securesight-worker` | — | Celery GPU inference worker |
-| `securesight-beat` | — | Starts the hourly cleanup of local copies |
-| `securesight-migrate` | — | Upgrades the database, then exits |
-| `securesight-db` | `5432` | PostgreSQL 16 |
-| `securesight-redis` | `6379` | Redis 7 task broker |
-| `securesight-minio` | `9000/9001` | MinIO S3 evidence storage ([pgsty fork](https://github.com/pgsty/minio); the original images were withdrawn) |
+The tests need no database, queue or model download. On every push to `main`, GitHub runs them, checks the database upgrades, and sends a real photo through the whole Docker setup.
 
-The first analysis downloads about 2 GB of AI models and is slow. They are kept in the `models` volume.
-
-Each of the worker's two processes needs up to 4 GB of memory, plus about 2 GB on the GPU. With less, set `--concurrency=1` in `docker-compose.yml`.
-
-GPU mode uses CUDA 13, which needs NVIDIA driver 580 or newer on the host.
-
-Containers run as an unprivileged user. If you ran an older version, hand it the existing folders once:
-`docker compose run --rm --user root --no-deps api chown -R app /tmp/securesight`
-
----
-
-## ⚙️ Key Configuration
-
-```bash
-DEVICE=cuda                 # auto | cuda | cpu
-USE_FP16=true               # FP16 inference (2× GPU speed)
-USE_TTA=true                # Test-Time Augmentation
-JWT_SECRET=<32-hex-bytes>   # Enforced Minimum Entropy
-ALLOW_REGISTRATION=true     # false: only an admin can add users
-MAX_UPLOAD_MB=500
-THRESH_LIKELY_FAKE=85.0     # Above = CONFIRMED_FAKE
-```
-
----
-
-## 🔐 Security & Roles
-
-| Role | Permissions |
-|------|------------|
-| `admin` | Full access — user management, all analyses, stats dashboard |
-| `examiner` | Upload + analyze + manage own cases |
-| `reviewer` | Read-only all analyses |
-| `viewer` | Read-only own analyses |
-
-By default anyone who can open the site can register, as an `examiner`. Before others can reach it, set `ALLOW_REGISTRATION=false` in `.env` and run `docker compose up -d`. Admins then add people under **Users**.
+| Folder | Contents |
+|--------|----------|
+| `backend/app/api` | Web addresses: sign-in, analyses, cases, users |
+| `backend/app/models` | One file per detector |
+| `backend/app/pipeline` | Finding faces, scoring, pictures and the PDF report |
+| `backend/app/tasks` | Background work: analyses and cleanup |
+| `backend/training/face_swap` | Training of the face-swap detector |
+| `frontend` | The website, plain HTML, CSS and JavaScript |
 
 ---
 
 ## 📜 License
 
-MIT License — see [LICENSE](LICENSE) for details.
+MIT for the code. The models and training data keep their own terms:
+
+- Face-swap detector: built on Perception Encoder by Meta (Apache 2.0) and trained on FairFace by Kärkkäinen and Joo (CC BY 4.0).
+- Main AI detector: [haywoodsloan/ai-image-detector-dev-deploy](https://huggingface.co/haywoodsloan/ai-image-detector-dev-deploy) (Apache 2.0).
 
 <div align="center">
 <br/>
 <img src="./frontend/assets/footer.svg" width="100%" alt="SecureSight Footer"/>
-
-<p>Built for <strong>forensic integrity</strong> · Designed for <strong>cyber labs</strong> · Deployed with <strong>CUDA precision</strong></p>
-
-<img src="https://img.shields.io/badge/Made%20with-Forensic%20Precision-00d4ff?style=for-the-badge"/>
-<img src="https://img.shields.io/badge/Powered%20by-NVIDIA%20GPU-76b900?style=for-the-badge&logo=nvidia"/>
-
 </div>
