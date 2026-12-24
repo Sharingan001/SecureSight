@@ -64,23 +64,73 @@ MAIN_FAKE = {"ai_ensemble": {"score": 0.99, "details": {}}}
 
 def test_failed_model_does_not_vote_authentic(monkeypatch):
     without = _run_ensemble(monkeypatch, MAIN_FAKE)
-    failed = _run_ensemble(monkeypatch, {**MAIN_FAKE, "efficientnet": {"score": 0.0, "details": {"error": "x"}}})
+    failed = _run_ensemble(monkeypatch, {**MAIN_FAKE, "face_swap": {"score": 0.0, "details": {"error": "x"}}})
     assert failed["overall_score"] == pytest.approx(without["overall_score"])
-    assert failed["failed_pipelines"] == ["efficientnet"]
+    assert failed["failed_pipelines"] == ["face_swap"]
 
 
 def test_no_verdict_without_the_main_detector(monkeypatch):
     with pytest.raises(RuntimeError, match="main AI detector"):
         _run_ensemble(monkeypatch, {"ai_ensemble": {"score": 0.0, "details": {"error": "x"}},
-                                    "efficientnet": {"score": 0.9, "details": {}}})
+                                    "face_swap": {"score": 0.9, "details": {}}})
 
 
 def test_main_model_decides_the_verdict(monkeypatch):
-    others = lambda s: {n: {"score": s, "details": {}} for n in ("efficientnet", "ela", "frequency", "copy_move", "noise_analysis")}
+    others = lambda s: {n: {"score": s, "details": {}} for n in ("ela", "frequency", "copy_move", "noise_analysis")}
     assert _run_ensemble(monkeypatch, {**others(0.6), **MAIN_REAL})["verdict"] == "LIKELY_AUTHENTIC"
     assert _run_ensemble(monkeypatch, {**others(0.0), **MAIN_FAKE})["verdict"] == "LIKELY_FAKE"
     # Real photos sometimes score near 1, so one model must never "confirm" a fake.
     assert _run_ensemble(monkeypatch, {**others(1.0), **MAIN_FAKE})["verdict"] == "LIKELY_FAKE"
+
+
+def test_suspicious_face_raises_the_score_on_its_own(monkeypatch):
+    run = lambda score: _run_ensemble(monkeypatch, {**MAIN_REAL, "face_swap": {"score": score, "details": {}}})
+    clean = _run_ensemble(monkeypatch, MAIN_REAL)["overall_score"]
+    assert run(0.34)["overall_score"] == pytest.approx(clean)  # an ordinary face changes nothing
+    assert run(0.35)["verdict"] == "SUSPICIOUS"
+    assert run(0.60)["verdict"] == "LIKELY_FAKE"
+    assert run(0.95)["verdict"] == "LIKELY_FAKE"  # one model must never "confirm" a fake
+
+
+def test_face_swap_takes_the_worst_face_and_the_median_frame(monkeypatch):
+    from app.models import face_swap
+    monkeypatch.setattr(face_swap, "_load_model", lambda: True)
+    monkeypatch.setattr(face_swap, "_examine", lambda face: float(face[0, 0, 0]) - 10)
+    crop = lambda raw, frame: FaceCrop(None, (0, 0, 1, 1), 1.0, frame, np.full((60, 60, 3), raw + 10, np.uint8))
+
+    group = face_swap.predict([crop(-5, 0), crop(4, 0), crop(-3, 0)])
+    assert group["score"] == pytest.approx(0.95) and group["details"]["faces_checked"] == 3
+    assert group["face"][0, 0, 0] == 14  # the picture shown is the face that was flagged
+
+    video = face_swap.predict([crop(9 if i == 0 else -5, i) for i in range(50)])
+    assert video["score"] == 0.0 and video["details"]["frames_checked"] == 5
+
+
+def test_face_without_landmarks_is_reported_not_called_real():
+    from app.models import face_swap
+    assert face_swap.predict([FaceCrop(None, (0, 0, 1, 1), 0.9)])["details"]["error"]
+
+
+def test_face_is_turned_upright():
+    from app.pipeline.align import LANDMARKS, align_face
+    turn = cv2.getRotationMatrix2D((200, 200), 30, 1.0)
+    upright = LANDMARKS * 200 + 100
+    points = (np.c_[upright, np.ones(5)] @ turn.T).astype(np.float32)
+    photo = np.zeros((400, 400, 3), np.uint8)
+    cv2.circle(photo, tuple(int(v) for v in points[0]), 5, (255, 255, 255), -1)  # mark one eye
+    face = align_face(photo, points)
+    assert face.shape[0] == pytest.approx(200, abs=2)
+    y, x = np.unravel_index(face[..., 0].argmax(), face.shape[:2])
+    assert (x, y) == pytest.approx(tuple(LANDMARKS[0] * 200), abs=7)
+
+
+def test_only_a_suspicious_face_is_shown_as_evidence(tmp_path, monkeypatch):
+    from app.pipeline import explainability
+    monkeypatch.setattr(explainability.settings, "OUTPUT_DIR", tmp_path)
+    face = np.zeros((60, 60, 3), np.uint8)
+    shown = lambda score: [v["type"] for v in explainability.generate_all_visuals(
+        "x", face, {"face_swap": {"score": score, "face": face, "details": {}}})]
+    assert shown(0.34) == [] and shown(0.35) == ["flagged_face"]
 
 
 def test_main_model_is_loaded_again_after_a_failure(monkeypatch):
@@ -200,21 +250,23 @@ def test_report_names_pipelines_that_could_not_run(tmp_path, monkeypatch):
     assert any("could not run" in t and "ai_ensemble" in t for t in seen)
 
 
-# ── Face crop matches training ─────────────────────────────────────────
+# ── Face crops ─────────────────────────────────────────
 
 @pytest.mark.parametrize("backend, side", [
     ("mtcnn", 156),        # 1.3 x the 120 px box height
-    ("haarcascade", 150),  # training/build_celebdf.py: 100 px box + 25% each side
+    ("haarcascade", 150),  # 100 px box + 25% each side
 ])
-def test_face_crop_is_framed_like_training(monkeypatch, backend, side):
+def test_face_crop_is_square_and_upright_only_with_landmarks(monkeypatch, backend, side):
     detector = types.SimpleNamespace(
-        detect=lambda rgb: (np.array([[155.0, 140.0, 245.0, 260.0]]), np.array([0.99])),
+        detect=lambda rgb, landmarks: (np.array([[155.0, 140.0, 245.0, 260.0]]), np.array([0.99]),
+                                       np.array([[[180, 185], [220, 185], [200, 210], [184, 232], [216, 232]]])),
         detectMultiScale=lambda gray, **kw: np.array([[150, 150, 100, 100]]))
     monkeypatch.setattr(preprocessor, "_get_detector", lambda: (detector, backend))
     face, = preprocessor.extract_faces_from_image(np.zeros((400, 400, 3), np.uint8))
     x1, y1, x2, y2 = face.bbox
     assert (x2 - x1, y2 - y1) == (side, side)  # square, so the face is not stretched
     assert ((x1 + x2) / 2, (y1 + y2) / 2) == (200, 200)
+    assert (face.aligned is not None) == (backend == "mtcnn")
 
 
 def test_moving_background_is_not_face_instability():

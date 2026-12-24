@@ -42,6 +42,8 @@ if result["status"] != "completed":
     log = json.loads(call("GET", f"/results/{uid}/custody"))
     sys.exit(f"FAILED: analysis is '{result['status']}'. Last custody entry: {log[-1]['details']}")
 
+if "face_swap" in result["failed_pipelines"]:
+    sys.exit("FAILED: the face-swap detector could not run (or the photo shows no clear face)")
 assert call("GET", f"/results/{uid}/report").startswith(b"%PDF"), "the report is not a PDF"
 print(f"OK: {result['verdict']} ({result['overall_score']:.1f}), could not run: {result['failed_pipelines'] or 'none'}")
 if "--keep" not in sys.argv:

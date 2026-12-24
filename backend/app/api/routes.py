@@ -527,7 +527,7 @@ async def get_analysis_progress(
 @router.get("/results/{analysis_id}/heatmap")
 async def get_heatmap(
     analysis_id: str,
-    type: str = "gradcam_efficientnet",
+    type: str = "ela",
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):

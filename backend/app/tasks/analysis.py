@@ -178,13 +178,12 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
             })
 
             # Generate visuals
-            primary_face = preprocess_result.face_crops[0].image if preprocess_result.face_crops else None
             original_frame = preprocess_result.original_frames[0] if preprocess_result.original_frames else None
 
             visuals = []
             if original_frame is not None:
                 visuals = generate_all_visuals(
-                    analysis.uid, primary_face, original_frame, ensemble_result["results_raw"]
+                    analysis.uid, original_frame, ensemble_result["results_raw"]
                 )
 
             # Save pipeline results

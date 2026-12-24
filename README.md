@@ -24,7 +24,7 @@
 > **Deepfake detection** for cyber labs and digital investigators.
 > 11 AI + forensic pipelines · GPU-accelerated · PDF reports · Chain of custody
 >
-> **Beta: do not rely on a result alone.** On 376 images it had never seen, it caught 37% of the fakes (3% of face swaps) and called 3% of real photos fake. See the [roadmap](ROADMAP.md).
+> **Beta: do not rely on a result alone.** On 376 images it had never seen, it caught 75% of the fakes (77% of face swaps) and called 4% of real photos fake. It has never been measured on deepfake videos or audio. See the [roadmap](ROADMAP.md).
 
 <br/>
 
@@ -42,8 +42,8 @@ SecureSight is a **forensic analysis platform** that analyzes images and videos 
 Upload Image/Video  →  11 Parallel Pipelines  →  Ensemble Verdict  →  PDF Report
        ↓                      ↓                         ↓                    ↓
   SHA-256/512 hash      GPU-accelerated            0-100 score            Custody log
-  Chain of custody    EfficientNet + ELA +         + verdict             ReportLab PDF
-  Evidence ID         GradCAM + Copy-Move          in < 20 seconds       + Heatmaps
+  Chain of custody    Face swap + ELA +            + verdict             ReportLab PDF
+  Evidence ID         Copy-Move + more             in < 20 seconds       + Overlays
 ```
 
 ---
@@ -96,8 +96,8 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 │  │        ↓ face crops                    ↓ full image              │    │
 │  │  ┌─────────────────┐         ┌─────────────────────────────┐    │    │
 │  │  │  FACE MODELS     │         │  FULL-IMAGE MODELS           │    │    │
-│  │  │  EfficientNet-B4 │         │  Main detector (HuggingFace) │    │    │
-│  │  │  Minor weight    │         │  ELA · Copy-Move · JPEG Ghost│    │    │
+│  │  │  Face-swap model │         │  Main detector (HuggingFace) │    │    │
+│  │  │  Raises the score│         │  ELA · Copy-Move · JPEG Ghost│    │    │
 │  │  │  XceptionNet     │         │  EXIF · Noise · Shadow/Light │    │    │
 │  │  │  Eye Reflection  │         └──────────────┬──────────────┘    │    │
 │  │  │  Frequency/FFT   │                        │                   │    │
@@ -109,7 +109,7 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 │  │           Weighted average led by the main AI model              │    │
 │  │           5-tier verdict: AUTHENTIC → CONFIRMED_FAKE             │    │
 │  │                             ↓                                    │    │
-│  │           GradCAM + ELA overlay + PDF report                     │    │
+│  │           Flagged face + ELA overlay + PDF report                │    │
 │  └──────────────────────────────────────────────────────────────────┘    │
 │                                                                           │
 │  PostgreSQL (18+ indexes) · Redis (queue) · MinIO S3 · NVIDIA CUDA      │
@@ -124,8 +124,8 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 
 | # | Pipeline | Model | AUC | Weight |
 |---|----------|-------|-----|--------|
-| 1 | **EfficientNet-B4** | Custom CNN fine-tuned on 42,930 images | 99.53% on its own validation split, 57% on new images | 0.25 |
-| 2 | **Main AI Detector** | haywoodsloan (HuggingFace), sets about 85% of a photo's score | — | 3.00 |
+| 1 | **Face-Swap Detector** | Perception Encoder ViT-L, retrained for SecureSight | 0.96 on face swaps it had never seen | raises the score, not averaged |
+| 2 | **Main AI Detector** | haywoodsloan (HuggingFace), sets about 90% of a photo's average | — | 3.00 |
 | 3 | **XceptionNet** | Depthwise Separable CNN (8-Block Middle Flow) | Random init | 0.12 |
 
 ### Tier 2 — Image Forensics — Combined weight: 0.14
@@ -158,22 +158,19 @@ We have meticulously engineered SecureSight for maximum performance, security, a
 
 ## 🤖 AI Models
 
-### EfficientNet-B4 (Custom Trained)
+### Face-Swap Detector (trained for SecureSight)
 
-```python
-Architecture: EfficientNet-B4 (ImageNet pretrained)
-  └── Custom classifier head:
-      ├── Dropout(0.3)
-      ├── Linear(1792 → 512) + ReLU
-      ├── Dropout(0.2)
-      └── Linear(512 → 2)   # [real, fake]
+- **Base:** [Meta's Perception Encoder](https://huggingface.co/timm/vit_pe_core_large_patch14_336.fb) (Apache 2.0), 1.2 GB, downloaded on first use.
+- **Retrained:** its LayerNorms and the last layer, 106,498 numbers in `backend/weights/face_swap_v1.safetensors`.
+- **Training data:** 39,804 real adult faces from [FairFace](https://huggingface.co/datasets/HuggingFaceM4/FairFace) (Kärkkäinen and Joo, CC BY 4.0), and fakes made by blending each face with a changed copy of itself. No deepfake dataset was used.
+- **Speed:** about 1.2 s per face on a processor, 0.04 s on an RTX 4050. It checks up to 10 faces in a photo and 5 frames in a video.
+- **Train it again:** see `backend/training/face_swap/train.py`.
 
-Training dataset : 42,930 images (17K real + 17.9K AI/deepfake + 8K Celeb-DF)
-Optimizer        : AdamW (lr=5e-5, weight_decay=1e-4)
-Augmentation     : JPEGCompress(q=10-40) + DownscaleUpscale + 7 geometric transforms
-TTA              : 5 variants (Original 30% + H-Flip 20% + Zoom×2 + Combined)
-Best AUC         : 99.53%   ← loaded from weights/efficientnet_b4_deepfake.pth ✅
-```
+| Face-swap score | Final verdict is at least |
+|-----------------|---------------------------|
+| below 0.35 | no effect |
+| 0.35 – 0.60 | SUSPICIOUS |
+| above 0.60 | LIKELY_FAKE |
 
 ### XceptionNet (Optimized)
 
@@ -187,8 +184,8 @@ Architecture: XceptionNet
 
 ### Scoring
 
-The final score is a weighted average of the pipelines that ran. The `haywoodsloan` model carries
-about 85% of it for a photo; on videos it scores 5 frames and the median counts. If it cannot run, the
+The final score is a weighted average of the pipelines that ran, unless the face-swap detector
+raises it (see above). The `haywoodsloan` model carries about 90% of that average for a photo; on videos it scores 5 frames and the median counts. If it cannot run, the
 analysis fails instead of giving a verdict.
 
 | Main model score | Result on its own |
@@ -199,7 +196,8 @@ analysis fails instead of giving a verdict.
 
 One model alone never gives AUTHENTIC or CONFIRMED_FAKE.
 
-**Known limit:** face swaps are rarely detected, so a low score does not prove a photo is real.
+**Known limits:** about 1 in 4 fakes is missed, so a low score does not prove a photo is real. All 60 face swaps in the test
+came from one tool; others may be harder to catch. A face the app cannot find (about 1 in 10 of those swaps) is not checked for swapping.
 
 ---
 
@@ -283,7 +281,9 @@ docker compose exec api python -m app.make_admin you@example.com
 | `securesight-redis` | `6379` | Redis 7 task broker |
 | `securesight-minio` | `9000/9001` | MinIO S3 evidence storage ([pgsty fork](https://github.com/pgsty/minio); the original images were withdrawn) |
 
-The first analysis downloads about 750 MB of AI models and is slow. They are kept in the `models` volume.
+The first analysis downloads about 2 GB of AI models and is slow. They are kept in the `models` volume.
+
+Each of the worker's two processes needs up to 4 GB of memory, plus about 2 GB on the GPU. With less, set `--concurrency=1` in `docker-compose.yml`.
 
 GPU mode uses CUDA 13, which needs NVIDIA driver 580 or newer on the host.
 

@@ -5,7 +5,8 @@ aggregates via calibrated weighted average, maps to verdict.
 
 The main AI model (see ai_ensemble.py) carries most of the weight because it was the
 only pipeline that clearly told fakes from real photos on images outside the training
-data. It rarely detects face swaps, so a low score does not prove a photo is real.
+data. It rarely detects face swaps, so the face-swap detector (face_swap.py) is not averaged
+in: a suspicious face raises the final score on its own.
 Re-measure on held-out images before changing the constants.
 
 All model imports are wrapped in try/except so unavailable models are
@@ -35,8 +36,8 @@ _pool = ThreadPoolExecutor(max_workers=8)
 # - Video-only pipelines skip for images
 # - Xception skips when no trained weights available
 PIPELINE_WEIGHTS = {
-    "efficientnet": 0.25,   # Celeb-DF + AI trained (face crops only)
-    "ai_ensemble": 3.0,     # main AI model on the full image: about 85% of the score for a photo
+    "ai_ensemble": 3.0,     # main AI model on the full image: about 90% of the average for a photo
+    "face_swap": 0.0,       # not averaged: it raises the final score, see the end of run_all_pipelines
     "xception": 0.10,       # XceptionNet (face crops only)
     "frequency": 0.04,
     "temporal": 0.04,
@@ -53,7 +54,7 @@ PIPELINE_WEIGHTS = {
 }
 
 PIPELINE_TIERS = {
-    "ai_ensemble": 1, "efficientnet": 1, "xception": 1, "audio": 1, "lipsync": 1,
+    "ai_ensemble": 1, "face_swap": 1, "xception": 1, "audio": 1, "lipsync": 1,
     "ela": 2, "copy_move": 2, "jpeg_ghost": 2, "exif": 2,
     "eye_reflection": 3, "shadow": 3, "noise": 3,
     "frequency": 4, "biometric": 4, "temporal": 4,
@@ -178,13 +179,9 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
 
     # Tier 1A: Face-trained models — ONLY run on face crops
     if has_faces:
-        fn = _safe_import("app.models.efficientnet")
+        fn = _safe_import("app.models.face_swap")
         if fn:
-            if len(all_face_images) > 1:
-                from app.models import efficientnet as _eff_mod
-                tasks.append(("efficientnet", _batch_face_predict(_eff_mod), all_face_images))
-            else:
-                tasks.append(("efficientnet", fn, primary_face))
+            tasks.append(("face_swap", fn, preprocess.face_crops))
 
         # Only run XceptionNet if it has TRAINED weights — random init is useless
         if settings.XCEPTION_WEIGHTS is not None:
@@ -282,7 +279,7 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
 
         if name == "ai_ensemble":
             calibrated = _calibrate_main(raw_score)
-        elif name in ("efficientnet", "xception"):
+        elif name == "xception":
             calibrated = raw_score
         else:
             calibrated = _sigmoid_calibrate(raw_score)
@@ -301,6 +298,11 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
 
     # Final score (0-100)
     overall = min(max(weighted_sum / weight_total * 100.0, 0.0), 100.0)
+    # The main model calls face swaps real, so averaging would hide them. A suspicious face
+    # raises the score instead, but one model alone never reaches CONFIRMED_FAKE.
+    face_swap = results.get("face_swap", {}).get("score", 0.0)
+    if face_swap >= 0.35:
+        overall = max(overall, min(face_swap, 0.8) * 100.0)
     verdict = _map_verdict(overall)
 
     total_ms = int((time.perf_counter() - t0) * 1000)

@@ -332,7 +332,7 @@ function activateStep(name) {
 
 /* ═══ RESULTS ══════════════════════════════════════════════ */
 const DETECTORS = {
-    efficientnet: 'EfficientNet-B4', xception: 'XceptionNet',
+    face_swap: 'Face-Swap Detector', efficientnet: 'EfficientNet-B4', xception: 'XceptionNet',
     audio: 'Audio Deepfake', lipsync: 'Lip-Sync Verify',
     ela: 'Error Level Analysis', copy_move: 'Copy-Move Detection',
     jpeg_ghost: 'JPEG Ghost', exif: 'EXIF Metadata',
@@ -363,7 +363,7 @@ function renderResults(data) {
     pill.className = `verdict-pill verdict-${data.verdict}`;
 
     const notes = [];
-    if ((data.verdict || '').includes('AUTHENTIC')) notes.push('No sign of AI generation was found. This does not prove the file is real: most face swaps are missed.');
+    if ((data.verdict || '').includes('AUTHENTIC')) notes.push('No sign of AI generation was found. This does not prove the file is real: some fakes are missed.');
     const skipped = (data.failed_pipelines || []).map(p => DETECTORS[p] || p);
     if (skipped.length) notes.push(`Could not run on this file, so not counted: ${skipped.join(', ')}.`);
     document.getElementById('resultNotes').replaceChildren(...notes.map(text => el('p', { textContent: text })));
@@ -384,7 +384,7 @@ function renderResults(data) {
     list.innerHTML = '';
 
     const icons = {
-        efficientnet: '🧠', xception: '🔍', audio: '🎵', lipsync: '👄',
+        face_swap: '🎭', efficientnet: '🧠', xception: '🔍', audio: '🎵', lipsync: '👄',
         ela: '📊', copy_move: '📋', jpeg_ghost: '👻', exif: '📷',
         eye_reflection: '👁️', shadow: '💡', noise: '📡',
         frequency: '📈', biometric: '🧬', temporal: '🎬', ai_ensemble: '🤖',
@@ -482,9 +482,8 @@ function setupForensic(data) {
     // Normalise heatmap URL map: tab-key → relative API URL
     const heatmapMap = {};
     (data.heatmap_urls || []).forEach(u => {
-        // gradcam tab gets either gradcam_efficientnet or gradcam_xception
-        if (u.includes('gradcam_efficientnet')) heatmapMap['gradcam'] = u;
-        else if (u.includes('gradcam_xception') && !heatmapMap['gradcam']) heatmapMap['gradcam'] = u;
+        // flagged face tab
+        if (u.includes('flagged_face')) heatmapMap['flagged_face'] = u;
         // ela tab
         if (u.includes('ela')) heatmapMap['ela'] = u;
         // copy_move tab

@@ -26,7 +26,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torch.utils.data import Dataset, DataLoader
-from torchvision import transforms
+from torchvision import models, transforms
 
 # Add parent path for app imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -42,6 +42,25 @@ WEIGHTS_DIR = Path(__file__).parent.parent / "weights"
 # ══════════════════════════════════════════════════════════════════════
 # AUGMENTATION
 # ══════════════════════════════════════════════════════════════════════
+
+class EfficientNetDetector(nn.Module):
+    """EfficientNet-B4 with custom 2-class head for deepfake detection."""
+
+    def __init__(self):
+        super().__init__()
+        self.backbone = models.efficientnet_b4(weights=models.EfficientNet_B4_Weights.DEFAULT)
+        in_features = self.backbone.classifier[1].in_features
+        self.backbone.classifier = nn.Sequential(
+            nn.Dropout(0.3, inplace=True),
+            nn.Linear(in_features, 512),
+            nn.ReLU(inplace=True),
+            nn.Dropout(0.2),
+            nn.Linear(512, 2),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.backbone(x)
+
 
 class JPEGCompress:
     """Simulate JPEG compression artifacts (module-level for pickling)."""
@@ -440,7 +459,6 @@ if __name__ == "__main__":
     models_to_train = []
 
     if args.model in ("efficientnet", "both"):
-        from app.models.efficientnet import EfficientNetDetector
         models_to_train.append((
             "EfficientNet-B4",
             EfficientNetDetector(),

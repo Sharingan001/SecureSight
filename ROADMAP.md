@@ -51,9 +51,11 @@ New
 **Gate:** a restore from backup works on an empty server, and a stopped worker raises an alert.
 
 ## Phase 4: Catches the fakes that matter
-Today: 37% of fakes caught, 3% of face swaps, 3% of real photos called fake (376 images).
+Today: 75% of fakes caught, 77% of face swaps, 4% of real photos called fake (376 images). Before the
+face-swap detector: 37%, 3% and 3%. At WhatsApp quality: 63%, 73% and 1%.
 - [ ] A locked test set, never used for training: phone photos, recent generators, face swaps, real deepfake videos
-- [ ] Retrain on varied face swaps *(needs datasets whose terms allow the intended use)*
+- [x] A face-swap detector trained only on photos whose terms allow commercial use
+- [ ] Test it on swaps from other tools; so far all came from one
 - [ ] Measure video and audio detection, which has never been done
 - [ ] CI fails if accuracy drops
 

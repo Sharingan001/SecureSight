@@ -17,6 +17,7 @@ backend/training/dataset_ai/
 backend/training/celebdf_crops/
 
 # Model weights (ONNX excluded — too large)
+backend/training/face_swap/*.bin*
 backend/weights/*.onnx
 
 # HuggingFace cache

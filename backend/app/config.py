@@ -60,8 +60,7 @@ class Settings(BaseSettings):
     DEVICE: Literal["auto", "cuda", "cpu"] = "auto"
     USE_FP16: bool = True  # half-precision inference on CUDA (2× speed)
     USE_TTA: bool = True   # Test-Time Augmentation for higher accuracy
-    EFFICIENTNET_WEIGHTS: str | None = None  # path to fine-tuned .pth
-    XCEPTION_WEIGHTS: str | None = None
+    XCEPTION_WEIGHTS: str | None = None  # path to fine-tuned .pth
 
     # ── Pipeline ───────────────────────────────────────────────────────
     MAX_UPLOAD_MB: int = 500
@@ -110,10 +109,6 @@ class Settings(BaseSettings):
     def _auto_discover_weights(self):
         """Auto-discover trained weights from training directory."""
         weights_dir = self.BASE_DIR / "weights"
-        if self.EFFICIENTNET_WEIGHTS is None:
-            path = weights_dir / "efficientnet_b4_deepfake.pth"
-            if path.exists():
-                self.EFFICIENTNET_WEIGHTS = str(path)
         if self.XCEPTION_WEIGHTS is None:
             path = weights_dir / "xception_deepfake.pth"
             if path.exists():

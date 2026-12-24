@@ -155,7 +155,7 @@ class PipelineResult(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"), index=True)
-    pipeline: Mapped[str] = mapped_column(String(30))  # efficientnet, xception, ela, ...
+    pipeline: Mapped[str] = mapped_column(String(30))  # ai_ensemble, face_swap, ela, ...
     tier: Mapped[int] = mapped_column(Integer)  # 1-4
     score: Mapped[float] = mapped_column(Float)
     confidence: Mapped[float] = mapped_column(Float, default=1.0)
@@ -189,7 +189,7 @@ class Heatmap(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     analysis_id: Mapped[int] = mapped_column(Integer, ForeignKey("analyses.id"), index=True)
-    heatmap_type: Mapped[str] = mapped_column(String(30))  # gradcam, ela, copy_move, ...
+    heatmap_type: Mapped[str] = mapped_column(String(30))  # flagged_face, ela, copy_move
     storage_path: Mapped[str] = mapped_column(String(500))
     frame_index: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 

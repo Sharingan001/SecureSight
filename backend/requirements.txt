@@ -13,7 +13,7 @@ slowapi==0.1.10
 # ML / Deep Learning
 torch==2.16.0
 torchvision==0.29.2
-timm==1.0.12
+timm==1.0.32  # loads the base of the face-swap detector
 
 # Computer Vision
 opencv-python-headless==4.10.0.84

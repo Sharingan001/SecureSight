@@ -21,6 +21,7 @@ import cv2
 import numpy as np
 
 from app.config import settings
+from app.pipeline.align import align_face
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,7 @@ class FaceCrop:
     bbox: tuple[int, int, int, int]  # x1, y1, x2, y2
     confidence: float
     frame_index: int = 0
+    aligned: Optional[np.ndarray] = None  # upright crop for the face-swap detector; None without landmarks
 
 
 @dataclass
@@ -86,8 +88,8 @@ class PreprocessResult:
 def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[FaceCrop]:
     """Detect and crop faces from a single BGR image.
 
-    Crops must be framed like the training data (training/build_celebdf.py: square Haar
-    box + 25% margin). A tighter or stretched crop makes EfficientNet flag real faces.
+    'image' is a square with some margin, for the forensic checks. 'aligned' is the upright
+    crop the face-swap detector was trained on.
     """
     detector, backend = _get_detector()
     crops: list[FaceCrop] = []
@@ -95,12 +97,12 @@ def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[Face
 
     if backend == "mtcnn":
         rgb = cv2.cvtColor(img, cv2.COLOR_BGR2RGB)
-        boxes, probs = detector.detect(rgb)
+        boxes, probs, landmarks = detector.detect(rgb, landmarks=True)
 
         if boxes is None:
             return crops
 
-        for box, prob in zip(boxes, probs):
+        for box, prob, points in zip(boxes, probs, landmarks):
             if prob < 0.85:
                 continue
             x1, y1, x2, y2 = [int(c) for c in box]
@@ -110,7 +112,7 @@ def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[Face
             if (x2 - x1) < settings.FACE_MIN_SIZE or (y2 - y1) < settings.FACE_MIN_SIZE:
                 continue
 
-            # The training crop measures about 1.3x the height of MTCNN's tall, tight box.
+            # MTCNN's box is tall and tight, so take a square of 1.3x its height.
             half = (box[3] - box[1]) * 1.3 / 2
             cx, cy = (box[0] + box[2]) / 2, (box[1] + box[3]) / 2
             x1, y1 = max(0, int(cx - half)), max(0, int(cy - half))
@@ -120,7 +122,8 @@ def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[Face
             face = cv2.resize(face, (settings.FACE_CROP_SIZE, settings.FACE_CROP_SIZE),
                               interpolation=cv2.INTER_LANCZOS4)
             crops.append(FaceCrop(image=face, bbox=(x1, y1, x2, y2),
-                                  confidence=float(prob), frame_index=frame_index))
+                                  confidence=float(prob), frame_index=frame_index,
+                                  aligned=align_face(img, points)))
 
     else:
         # Haar cascade fallback
@@ -146,7 +149,6 @@ def extract_faces_from_image(img: np.ndarray, frame_index: int = 0) -> list[Face
         for (x, y, fw, fh) in faces:
             x1, y1, x2, y2 = x, y, x + fw, y + fh
 
-            # Same margin as training
             margin = int(max(fw, fh) * 0.25)
             x1 = max(0, x1 - margin)
             y1 = max(0, y1 - margin)
