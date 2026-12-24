@@ -46,7 +46,7 @@ def test_broken_mtcnn_falls_back_to_haar(fresh_detector, monkeypatch):
 
 # ── Ensemble scoring ───────────────────────────────────────────────────
 
-def _run_ensemble(monkeypatch, results: dict[str, dict]):
+def _run_ensemble(monkeypatch, results: dict[str, dict], media_type="image"):
     """Run the ensemble with canned pipeline results; anything not listed is unavailable."""
     def fake_import(path):
         name = path.rsplit(".", 1)[1]
@@ -54,7 +54,8 @@ def _run_ensemble(monkeypatch, results: dict[str, dict]):
     monkeypatch.setattr(ensemble, "_safe_import", fake_import)
     img = np.zeros((64, 64, 3), np.uint8)
     return ensemble.run_all_pipelines(
-        PreprocessResult(face_crops=[FaceCrop(img, (0, 0, 64, 64), 1.0)], original_frames=[img]), "x.jpg"
+        PreprocessResult(face_crops=[FaceCrop(img, (0, 0, 64, 64), 1.0)], original_frames=[img],
+                         media_type=media_type), "x.jpg"
     )
 
 
@@ -92,7 +93,15 @@ def test_suspicious_face_raises_the_score_on_its_own(monkeypatch):
     assert run(0.95)["verdict"] == "LIKELY_FAKE"  # one model must never "confirm" a fake
 
 
-def test_face_swap_takes_the_worst_face_and_the_median_frame(monkeypatch):
+def test_main_model_alone_never_calls_a_video_fake(monkeypatch):
+    certain = {"ai_ensemble": {"score": 1.0, "details": {}}}
+    assert _run_ensemble(monkeypatch, certain, "video")["verdict"] == "SUSPICIOUS"
+    assert _run_ensemble(monkeypatch, MAIN_REAL, "video")["verdict"] == "LIKELY_AUTHENTIC"
+    swap = {**MAIN_REAL, "face_swap": {"score": 0.7, "details": {}}}
+    assert _run_ensemble(monkeypatch, swap, "video")["verdict"] == "LIKELY_FAKE"
+
+
+def test_face_swap_takes_the_worst_face_and_the_mean_over_a_video(monkeypatch):
     from app.models import face_swap
     monkeypatch.setattr(face_swap, "_load_model", lambda: True)
     monkeypatch.setattr(face_swap, "_examine", lambda face: float(face[0, 0, 0]) - 10)
@@ -102,8 +111,11 @@ def test_face_swap_takes_the_worst_face_and_the_median_frame(monkeypatch):
     assert group["score"] == pytest.approx(0.95) and group["details"]["faces_checked"] == 3
     assert group["face"][0, 0, 0] == 14  # the picture shown is the face that was flagged
 
-    video = face_swap.predict([crop(9 if i == 0 else -5, i) for i in range(50)])
-    assert video["score"] == 0.0 and video["details"]["frames_checked"] == 5
+    video = lambda raws: face_swap.predict([crop(raw, i) for i, raw in enumerate(raws)])
+    one_odd_frame = video([9] + [-5] * 49)
+    assert one_odd_frame["score"] < 0.35 and one_odd_frame["details"]["frames_checked"] == 10
+    swapped = video([1, 0] * 25)  # weaker than a suspicious photo, but steady
+    assert swapped["score"] >= 0.60 and swapped["face"][0, 0, 0] == 11
 
 
 def test_face_without_landmarks_is_reported_not_called_real():

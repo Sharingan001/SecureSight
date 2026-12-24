@@ -900,6 +900,8 @@ def generate_report(
         "certain legitimate image processing may trigger false positives.",
         "The main AI detector is pre-trained on publicly available datasets and may "
         "have biases for specific content types or generation methods.",
+        "The main AI detector often flags genuine videos, so on a video it can raise the result to "
+        "SUSPICIOUS at most. A video that is entirely AI-generated may therefore not be called fake.",
         "Video analysis accuracy depends on sampling rate; subtle per-frame "
         "manipulations in undersampled segments may be missed.",
     ]

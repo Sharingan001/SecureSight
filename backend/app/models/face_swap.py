@@ -22,12 +22,14 @@ logger = logging.getLogger(__name__)
 _BASE = "timm/vit_pe_core_large_patch14_336.fb@e63206c8e3a0e9b699e40f31080eebd78fd2258e"
 _WEIGHTS = Path(__file__).resolve().parents[2] / "weights" / "face_swap_v1.safetensors"
 _SIZE = 336
-_FRAMES = 5   # shortcut: the median of 5 video frames, never measured on real deepfake videos
-_FACES = 10   # largest faces per frame: each takes over a second without a GPU
+_FRAMES = 10  # shortcut: a video gets the mean of 10 frames, so a swap shown only briefly can be missed
+_FACES = 10   # largest faces in a photo, half as many per video frame: each takes over a second without a GPU
 
 # The model's raw output -> score on the app's 0-1 scale. Measured on 400 test images: 5% of real
 # photos lie above 0.726 (0.35 = SUSPICIOUS) and 2% above 1.621 (0.60 = LIKELY_FAKE).
 _RAW, _SCORE = [-4.0, 0.726, 1.621, 4.0], [0.0, 0.35, 0.60, 0.95]
+# The mean over a video is lower. On 159 real clips 5% lie above -0.25 and 2% above 0.4.
+_RAW_VIDEO = [-4.0, -0.25, 0.4, 4.0]
 
 _model = None
 
@@ -75,7 +77,7 @@ def _examine(face: np.ndarray) -> float:
 
 
 def predict(face_crops: list) -> dict:
-    """Score FaceCrops: the most suspicious face of a frame, and for a video the median frame."""
+    """Score FaceCrops: the most suspicious face of a frame, and for a video the mean over frames."""
     t0 = time.perf_counter()
     frames: dict[int, list[np.ndarray]] = {}
     for crop in face_crops:
@@ -86,16 +88,19 @@ def predict(face_crops: list) -> dict:
     if _load_model() is None:
         return {"score": 0.0, "execution_ms": 0, "details": {"error": "Face-swap model not loaded"}}
 
-    picks = list(frames)[::max(1, len(frames) // _FRAMES)][:_FRAMES]
+    is_video = len(frames) > 1
+    spread = np.linspace(0, len(frames) - 1, min(_FRAMES, len(frames))).round().astype(int)
+    picks = [list(frames)[i] for i in spread]
     worst, checked = [], 0
     for index in picks:
-        faces = sorted(frames[index], key=len, reverse=True)[:_FACES]
+        faces = sorted(frames[index], key=len, reverse=True)[:_FACES // 2 if is_video else _FACES]
         checked += len(faces)
         worst.append(max(((_examine(face), face) for face in faces), key=lambda r: r[0]))
-    raw, face = sorted(worst, key=lambda r: r[0])[len(worst) // 2]
+    raw = float(np.mean([r[0] for r in worst]))
+    face = max(worst, key=lambda r: r[0])[1]
 
     return {
-        "score": float(np.interp(raw, _RAW, _SCORE)),
+        "score": float(np.interp(raw, _RAW_VIDEO if is_video else _RAW, _SCORE)),
         "execution_ms": int((time.perf_counter() - t0) * 1000),
         "details": {"raw": round(raw, 3), "faces_checked": checked, "frames_checked": len(picks)},
         "face": face,

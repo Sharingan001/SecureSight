@@ -66,13 +66,18 @@ def _sigmoid_calibrate(score: float, steepness: float = 10.0, midpoint: float = 
     return float(1.0 / (1.0 + np.exp(-steepness * (score - midpoint))))
 
 
-def _calibrate_main(score: float) -> float:
+def _calibrate_main(score: float, is_video: bool = False) -> float:
     """Spread the main model's score over the verdict bands.
 
     About 95% of real photos score below 0.04 and 1-3% score above 0.5. One model alone must
     not reach the two extreme verdicts: over half of all fakes also score near 0 (so never
     AUTHENTIC), and a few real photos score near 1 (so never CONFIRMED_FAKE).
+
+    On videos it is far less reliable: 21% of 159 real clips scored above 0.5. There it can
+    make a file SUSPICIOUS, but never call it fake.
     """
+    if is_video:
+        return float(np.interp(score, [0.0, 0.9, 1.0], [0.2, 0.3, 0.45]))
     return float(np.interp(score, [0.0, 0.04, 0.5, 0.9], [0.2, 0.4, 0.7, 0.8]))
 
 
@@ -278,7 +283,7 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
         tier = PIPELINE_TIERS.get(name, 4)
 
         if name == "ai_ensemble":
-            calibrated = _calibrate_main(raw_score)
+            calibrated = _calibrate_main(raw_score, is_video)
         elif name == "xception":
             calibrated = raw_score
         else:

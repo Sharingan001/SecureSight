@@ -20,7 +20,7 @@
 
 **Finds AI-generated images, face swaps and edited photos, and writes a PDF report with a chain of custody.**
 
-> **Beta: do not rely on a result alone.** It misses about 1 in 4 fakes, and has never been measured on deepfake videos or audio. See [Accuracy](#-accuracy) and the [roadmap](ROADMAP.md).
+> **Beta: do not rely on a result alone.** It misses about 1 in 4 fakes, may not call a fully AI-generated video fake, and has never been measured on audio. See [Accuracy](#-accuracy) and the [roadmap](ROADMAP.md).
 
 [🚀 Quick start](#-quick-start) · [🎯 Accuracy](#-accuracy) · [🔬 How it works](#-how-it-works) · [⚙️ Settings](#️-settings) · [🔐 Roles](#-roles-and-security) · [📡 API](#-api) · [🛠️ Development](#️-development)
 
@@ -111,9 +111,20 @@ Measured with the whole app on 376 images that were not used for training (199 r
 
 Another 7% of the real photos were called SUSPICIOUS (4% at WhatsApp quality).
 
+**Videos:** short clips of one person talking, from [RTFS-10k](https://huggingface.co/datasets/kontur-ai/rtfs-10k), without sound.
+
+| | LIKELY_FAKE or worse | At least SUSPICIOUS |
+|---|---|---|
+| Face swaps made with InSwapper (22) | 73% | 91% |
+| Face swaps made with UniFace (19) | 74% | 100% |
+| **Real videos, wrongly (41)** | **2%** | **20%** |
+
+These 82 videos played no part in setting the limits. They are few, so the true figures can differ: 58–84% of swaps caught, and up to 13% of real videos called fake. On the 318 videos the limits were set on, it was 78% and 2%.
+
 **What this does not tell you**
-- All 60 face swaps came from one tool. Others may be harder to catch.
-- Deepfake videos, voices and lip-sync have never been measured.
+- Only a few swap tools were tested: InsightFace on photos, InSwapper and UniFace on videos. Others may be harder to catch.
+- Fully AI-generated videos, videos at WhatsApp quality, voices and lip-sync have never been measured.
+- A swap that is visible for only a small part of a video can be missed, because the score is an average.
 - If the app finds no face, it cannot check for a swap. That happened in 6 of the 60 swaps.
 - A low score is no proof that a photo is real.
 
@@ -129,7 +140,7 @@ The website and API (FastAPI) put each upload in a queue (Redis). A Celery worke
 
 ### Two AI models decide most of the result
 
-**1. Main AI detector** looks at the whole image for signs of AI generation. It is the [haywoodsloan](https://huggingface.co/haywoodsloan/ai-image-detector-dev-deploy) model and carries about 90% of the average for a photo. For a video, 5 frames are scored and the middle score counts. If this model cannot run, the analysis fails instead of giving a verdict.
+**1. Main AI detector** looks at the whole image for signs of AI generation. It is the [haywoodsloan](https://huggingface.co/haywoodsloan/ai-image-detector-dev-deploy) model and carries about 90% of the average for a photo. For a video, 5 frames are scored and the middle score counts. It flagged about 1 in 5 real videos, so on a video it can lead to SUSPICIOUS at most. If this model cannot run, the analysis fails instead of giving a verdict.
 
 **2. Face-swap detector** looks at each face. It was trained for SecureSight. It is not averaged in: a suspicious face raises the final score on its own.
 
@@ -139,7 +150,7 @@ The website and API (FastAPI) put each upload in a queue (Redis). A Celery worke
 | 0.35 – 0.60 | SUSPICIOUS |
 | above 0.60 | LIKELY_FAKE |
 
-It checks up to 10 faces in a photo, and 5 frames of a video.
+It checks up to 10 faces in a photo. For a video it averages 10 frames, with up to 5 faces each.
 
 One model alone never gives AUTHENTIC or CONFIRMED_FAKE.
 
