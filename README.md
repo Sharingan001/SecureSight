@@ -116,12 +116,12 @@ Another 7% of the real photos were called SUSPICIOUS (4% at WhatsApp quality).
 
 | | Original file | At WhatsApp quality |
 |---|---|---|
-| AI-generated videos, LIKELY_FAKE | 57% | 39% |
-| AI-generated videos, at least SUSPICIOUS | 68% | 50% |
-| **Real videos, wrongly LIKELY_FAKE** | **2%** | **3%** |
-| **Real videos, at least SUSPICIOUS** | **6%** | **5%** |
+| AI-generated videos, LIKELY_FAKE | 58% | 40% |
+| AI-generated videos, at least SUSPICIOUS | 69% | 51% |
+| **Real videos, wrongly LIKELY_FAKE** | **2%** | **6%** |
+| **Real videos, at least SUSPICIOUS** | **13%** | **17%** |
 
-These real videos, and 200 real clips of people talking, were also used to set the limits, and the AI videos to choose between three versions of the detector. Expect somewhat lower figures on your own files. Videos from Vidu, Hunyuan, Wan and MiniMax were mostly caught; Kling (2 of 12) and Grok (3 of 12) mostly not.
+These are the results of the whole app. About half of the false alarms come from the face-swap detector. These real videos, and 200 real clips of people talking, were also used to set the limits, and the AI videos to choose between three versions of the detector. Expect somewhat lower figures on your own files. Videos from Vidu, Hunyuan, Wan and MiniMax were mostly caught; Kling (2 of 12) and Grok (3 of 12) mostly not.
 
 **Face swaps in videos:** short clips of one person talking, from [RTFS-10k](https://huggingface.co/datasets/kontur-ai/rtfs-10k), without sound.
 

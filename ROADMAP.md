@@ -64,7 +64,7 @@ Videos of people talking: 76% of face swaps caught, 2 of 41 real videos called f
 - [ ] A locked test set, never used for training: phone photos, recent generators, face swaps, real deepfake videos
 - [x] A face-swap detector trained only on photos whose terms allow commercial use
 - [x] Test it on swaps from a second tool, and on face-swap videos
-- [x] Detect videos that are entirely AI-generated: 57% caught, 39% at WhatsApp quality, 2-3% of real videos wrongly called fake. Before: 8%, 1% and 0-3%
+- [x] Detect videos that are entirely AI-generated: 58% caught, 40% at WhatsApp quality, 2% and 6% of real videos wrongly called fake. Before: 8%, 1%, 0% and 3%
 - [ ] Check the AI-video detector on fresh videos, and train it on more varied real footage
 - [ ] Measure audio and lip-sync detection, which has never been done
 - [ ] CI fails if accuracy drops
