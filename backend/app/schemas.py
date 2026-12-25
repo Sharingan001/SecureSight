@@ -105,6 +105,7 @@ class AnalysisResponse(BaseModel):
     sha256: str
     overall_score: float | None = Field(None, ge=0, le=100)
     verdict: Verdict | None = None
+    verdict_limits: list[float] = []  # the scores where the next verdict starts
     pipeline_scores: list[PipelineScore] = []
     heatmap_urls: list[str] = []
     exif_data: dict[str, Any] | None = None
@@ -124,6 +125,7 @@ class AnalysisSummary(BaseModel):
     overall_score: float | None = None
     verdict: str | None = None
     created_at: datetime
+    owner: str = ""  # email of the person who uploaded it
 
 
 class HistoryResponse(BaseModel):
@@ -160,6 +162,7 @@ class CaseResponse(BaseModel):
     classification: str
     evidence_count: int = 0
     created_at: datetime
+    owner: str = ""
 
 
 class CaseNoteCreate(BaseModel):

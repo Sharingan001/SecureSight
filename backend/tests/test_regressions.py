@@ -689,3 +689,36 @@ def test_registration_can_be_closed(client, monkeypatch):
     monkeypatch.setattr(settings, "ALLOW_REGISTRATION", False)
     r = client.post("/api/v1/auth/register", json={"email": "x@example.test", "password": PASSWORD})
     assert r.status_code == 403 and "administrator" in r.json()["detail"]
+
+def test_reviewers_see_everyones_work_and_examiners_only_their_own(client, admin):
+    uid = _upload(client).json()["analysis_id"]
+    case_id = client.post("/api/v1/cases", json={"name": "Case"}).json()["case_id"]
+    reviewer = _new_user(client)
+    reviewer_id = client.get("/api/v1/auth/profile", headers=reviewer).json()["user_id"]
+    assert client.get("/api/v1/history", params={"everyone": True}).status_code == 403
+    client.patch(f"/api/v1/admin/users/{reviewer_id}", json={"role": "reviewer"}, headers=admin)
+
+    listed = client.get("/api/v1/history", params={"everyone": True, "per_page": 100}, headers=reviewer).json()["analyses"]
+    assert {a["analysis_id"]: a["owner"] for a in listed}[uid] == _email(client)
+    assert client.get("/api/v1/history", headers=reviewer).json()["total"] == 0
+    assert {c["case_id"]: c["owner"] for c in client.get("/api/v1/cases", headers=reviewer).json()}[case_id] == _email(client)
+    assert client.post(f"/api/v1/cases/{case_id}/notes", json={"content": "x"}, headers=reviewer).status_code == 403
+
+
+def test_closed_case_cannot_change_until_reopened(client):
+    case = f"/api/v1/cases/{client.post('/api/v1/cases', json={'name': 'Case'}).json()['case_id']}"
+    held, other = (_upload(client).json()["analysis_id"] for _ in range(2))
+    client.post(f"{case}/evidence", json={"analysis_id": held})
+    client.put(case, json={"status": "closed"})
+    client.put(case, json={"status": "closed"})  # no second note
+
+    assert client.post(f"{case}/evidence", json={"analysis_id": other}).status_code == 409
+    assert client.post(f"{case}/notes", json={"content": "late"}).status_code == 409
+    assert client.delete(f"/api/v1/results/{held}").status_code == 409
+    assert client.delete(f"/api/v1/results/{other}").status_code == 200
+
+    client.put(case, json={"status": "in_progress"})
+    assert client.post(f"{case}/notes", json={"content": "more"}).status_code == 201
+    assert client.delete(f"/api/v1/results/{held}").status_code == 200
+    assert [n["content"] for n in client.get(f"{case}/notes").json()] == [
+        "Status changed from open to closed", "Status changed from closed to in progress", "more"]

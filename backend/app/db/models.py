@@ -70,6 +70,7 @@ class Case(Base):
     evidence: Mapped[list["CaseEvidence"]] = relationship(back_populates="case", lazy="selectin")
     notes: Mapped[list["CaseNote"]] = relationship(back_populates="case")
     assignments: Mapped[list["CaseAssignment"]] = relationship(back_populates="case")
+    creator: Mapped["User"] = relationship(foreign_keys=[created_by], lazy="joined")
 
 
 class CaseEvidence(Base):

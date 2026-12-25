@@ -173,6 +173,8 @@ def _build_analysis_response(
         sha256=analysis.sha256,
         overall_score=analysis.overall_score,
         verdict=analysis.verdict,
+        verdict_limits=[settings.THRESH_AUTHENTIC, settings.THRESH_LIKELY_AUTH,
+                        settings.THRESH_SUSPICIOUS, settings.THRESH_LIKELY_FAKE],
         pipeline_scores=[
             PipelineScore(
                 pipeline=pr.pipeline, tier=pr.tier, score=pr.score,
@@ -584,11 +586,14 @@ async def get_history(
     per_page: int = Query(20, ge=1, le=100),
     q: str = Query("", max_length=255, description="Part of the filename or evidence ID"),
     verdict: Verdict | None = None,
+    everyone: bool = Query(False, description="All users' analyses. Reviewers and admins only"),
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
+    if everyone and current_user.role not in ("admin", "reviewer"):
+        raise HTTPException(403, "Only reviewers and admins can see everyone's analyses")
     total, items = await crud.get_user_analyses(
-        db, user_id=current_user.id, page=page, per_page=per_page, search=q, verdict=verdict and verdict.value
+        db, user_id=None if everyone else current_user.id, page=page, per_page=per_page, search=q, verdict=verdict and verdict.value
     )
 
     return HistoryResponse(
@@ -598,7 +603,7 @@ async def get_history(
                 analysis_id=a.uid, evidence_id=a.evidence_id, filename=a.filename,
                 media_type=a.media_type, status=a.status,
                 overall_score=a.overall_score, verdict=a.verdict,
-                created_at=a.created_at,
+                created_at=a.created_at, owner=a.user.email,
             )
             for a in items
         ],
@@ -640,6 +645,9 @@ async def delete_analysis_endpoint(
         
     if analysis.user_id != current_user.id and current_user.role != "admin":
         raise HTTPException(403, "Access denied: can only delete your own analyses unless admin")
+
+    if closed := await crud.closed_case_with(db, analysis.id):
+        raise HTTPException(409, f"This is evidence in the closed case '{closed.name}'. Reopen the case first.")
 
     # Queue storage cleanup first: if the broker is down, nothing is marked deleted
     from app.tasks.analysis import delete_analysis_files_task

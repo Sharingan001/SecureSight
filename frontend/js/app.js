@@ -1,82 +1,7 @@
-/**
- * SecureSight — Dashboard Application
- * Professional forensic interface with auth, smooth animations.
- */
+/** SecureSight web app. No build step: this file runs as it is. */
 
-const API = window.location.origin + '/api/v1';
-
-/* ═══ AUTH MANAGER ═════════════════════════════════════════ */
-const Auth = {
-    getToken() {
-        return localStorage.getItem('ss_token');
-    },
-    setToken(token) {
-        localStorage.setItem('ss_token', token);
-    },
-    clearToken() {
-        localStorage.removeItem('ss_token');
-        localStorage.removeItem('ss_user');
-    },
-    getUser() {
-        try { return JSON.parse(localStorage.getItem('ss_user')); }
-        catch { return null; }
-    },
-    setUser(user) {
-        localStorage.setItem('ss_user', JSON.stringify(user));
-    },
-    isLoggedIn() {
-        return !!this.getToken();
-    },
-    headers() {
-        const h = { 'Accept': 'application/json' };
-        const token = this.getToken();
-        if (token) h['Authorization'] = `Bearer ${token}`;
-        return h;
-    },
-    async logout() {
-        if (this.getToken()) {
-            try {
-                await fetch(`${API}/auth/logout`, {
-                    method: 'POST',
-                    headers: this.headers()
-                });
-            } catch (e) {
-                console.warn("Logout API failed, forcing local logout", e);
-            }
-        }
-        this.clearToken();
-        location.reload();  // leave nothing of this user in the page
-    }
-};
-
-/** Authenticated fetch — adds Bearer token, handles 401 */
-async function authFetch(url, opts = {}) {
-    opts.headers = { ...Auth.headers(), ...(opts.headers || {}) };
-    const res = await fetch(url, opts);
-    if (res.status === 401) {
-        Auth.clearToken();
-        showAuthModal();
-        throw new Error('Session expired — please log in again');
-    }
-    return res;
-}
-
-/** The server's message as text. Validation errors arrive as a list. */
-function errorText(data, res) {
-    if (Array.isArray(data.detail)) return data.detail.map(d => d.msg.replace('Value error, ', '')).join('. ');
-    return data.detail || data.error || `Server error ${res.status}`;
-}
-
-/** Call the API and return its JSON. Throws an Error with the server's message. */
-async function api(path, opts = {}) {
-    if (opts.body && !(opts.body instanceof FormData)) {
-        opts = { ...opts, body: JSON.stringify(opts.body), headers: { 'Content-Type': 'application/json' } };
-    }
-    const res = await authFetch(API + path, opts);
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(errorText(data, res));
-    return data;
-}
+const API = '/api/v1';
+const $ = id => document.getElementById(id);
 
 /** Create an element. Text is always set as text, never as HTML, so filenames cannot inject code. */
 function el(tag, props = {}, ...children) {
@@ -85,923 +10,723 @@ function el(tag, props = {}, ...children) {
     return node;
 }
 
-/** Table row that opens something by mouse or keyboard. */
-function linkRow(open, ...cells) {
-    const tr = el('tr', { tabIndex: 0, onclick: open, onkeydown: e => { if (e.key === 'Enter') open(); } }, ...cells);
-    tr.style.cursor = 'pointer';
-    return tr;
-}
+/* ── Who is signed in ─────────────────────────────────────── */
+const Auth = {
+    get token() { return localStorage.getItem('ss_token'); },
+    get user() {
+        try { return JSON.parse(localStorage.getItem('ss_user')) || {}; } catch { return {}; }
+    },
+    save(token, user) {
+        if (token) localStorage.setItem('ss_token', token);
+        if (user) localStorage.setItem('ss_user', JSON.stringify(user));
+    },
+    clear() {
+        localStorage.removeItem('ss_token');
+        localStorage.removeItem('ss_user');
+    },
+};
+const canEdit = () => ['examiner', 'admin'].includes(Auth.user.role);
+const seesEveryone = () => ['reviewer', 'admin'].includes(Auth.user.role);
 
-/* ═══ AUTH UI ══════════════════════════════════════════════ */
-function showAuthModal() {
-    document.getElementById('authOverlay').classList.add('active');
-    document.getElementById('authError').textContent = '';
-}
-
-function updateAuthUI() {
-    const userInfo = document.getElementById('userInfo');
-    const loginBtn = document.getElementById('loginBtn');
-
-    if (Auth.isLoggedIn()) {
-        const user = Auth.getUser();
-        userInfo.textContent = user?.email?.split('@')[0] || 'User';
-        userInfo.style.display = 'inline';
-        document.getElementById('usersNav').hidden = user?.role !== 'admin';
-        loginBtn.textContent = '↗ Logout';
-        loginBtn.onclick = () => Auth.logout();
-    } else {
-        userInfo.style.display = 'none';
-        loginBtn.textContent = '→ Login';
-        loginBtn.onclick = () => showAuthModal();
+/* ── Talking to the server ────────────────────────────────── */
+async function request(url, opts = {}) {
+    const res = await fetch(url, { ...opts, headers: { Accept: 'application/json', Authorization: `Bearer ${Auth.token}`, ...opts.headers } });
+    if (res.status === 401) {
+        Auth.clear();
+        showSignIn('Your session has ended. Sign in again.');
+        throw new Error('Your session has ended');
     }
+    return res;
 }
 
-document.getElementById('userInfo').addEventListener('click', () => switchView('account'));
-
-function askForCode(show) {
-    document.getElementById('codeField').hidden = !show;
-    document.getElementById('authCode').value = '';
-    if (show) document.getElementById('authCode').focus();
+/** The server's message as text. Validation errors arrive as a list. */
+function errorText(data, res) {
+    if (Array.isArray(data.detail)) return data.detail.map(d => d.msg.replace('Value error, ', '')).join('. ');
+    if (res.status === 429) return 'Too many requests. Wait a while and try again';
+    return data.detail || data.error || `Server error ${res.status}`;
 }
-document.getElementById('authEmail').addEventListener('input', () => askForCode(false));  // another account may not use 2FA
 
-// Auth form tabs
-document.querySelectorAll('.auth-tab').forEach(tab => {
-    tab.addEventListener('click', () => {
-        document.querySelectorAll('.auth-tab').forEach(t => t.classList.remove('active'));
-        tab.classList.add('active');
-        const isLogin = tab.dataset.mode === 'login';
-        document.getElementById('authTitle').textContent = isLogin ? 'Welcome Back' : 'Create Account';
-        document.getElementById('nameField').style.display = isLogin ? 'none' : 'block';
-        document.getElementById('authSubmit').textContent = isLogin ? 'Sign In' : 'Create Account';
-        document.getElementById('authForm').dataset.mode = tab.dataset.mode;
-        askForCode(false);
-        document.getElementById('authError').textContent = '';
-    });
-});
+const json = body => ({ body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' } });
 
-// Auth form submit
-document.getElementById('authForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const form = e.target;
-    const mode = form.dataset.mode || 'login';
-    const email = document.getElementById('authEmail').value.trim();
-    const password = document.getElementById('authPassword').value;
-    const errEl = document.getElementById('authError');
-    const submitBtn = document.getElementById('authSubmit');
+/** Call the API and return its JSON. Throws an Error with the server's message. */
+async function api(path, method = 'GET', body) {
+    const res = await request(API + path, { method, ...(body instanceof FormData ? { body } : body ? json(body) : {}) });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(errorText(data, res));
+    return data;
+}
 
-    errEl.textContent = '';
-    submitBtn.disabled = true;
-    submitBtn.textContent = 'Please wait...';
+/* ── Messages ─────────────────────────────────────────────── */
+function notify(text, isError = false) {
+    const close = el('button', { className: 'btn quiet', textContent: 'Close', onclick: () => box.remove() });
+    const box = el('div', { className: `notice${isError ? ' error' : ''}`, role: isError ? 'alert' : 'status' }, el('p', { textContent: text }), close);
+    $('notices').append(box);
+    if (!isError) setTimeout(() => box.remove(), 8000);
+}
 
+/** Run an action and show what went wrong, if anything did. */
+async function attempt(what, action) {
     try {
-        let endpoint = mode === 'login' ? '/auth/login' : '/auth/register';
-        const body = { email, password };
-        if (!document.getElementById('codeField').hidden) {
-            endpoint = '/auth/login/2fa';
-            body.totp_code = document.getElementById('authCode').value.trim();
-        }
-        if (mode === 'register') {
-            body.full_name = document.getElementById('authName').value.trim();
-        }
-
-        const res = await fetch(`${API}${endpoint}`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-        });
-
-        const data = await res.json();
-
-        if (!res.ok) {
-            throw new Error(errorText(data, res));
-        }
-
-        if (data.requires_2fa) {
-            askForCode(true);
-            return;
-        }
-
-        if (!data.access_token) {
-            throw new Error('No access token received');
-        }
-
-        Auth.setToken(data.access_token);
-        Auth.setUser({ email: data.email, role: data.role, user_id: data.user_id });
-
-        location.reload();  // the page may still show results of whoever was signed in before
-
+        return await action();
     } catch (err) {
-        errEl.textContent = err.message;
-    } finally {
-        submitBtn.disabled = false;
-        submitBtn.textContent = mode === 'login' ? 'Sign In' : 'Create Account';
+        if (Auth.token) notify(`${what}: ${err.message}`, true);
     }
-});
-
-/* ═══ NAVIGATION ═══════════════════════════════════════════ */
-document.querySelectorAll('.nav-item').forEach(btn => {
-    btn.addEventListener('click', () => switchView(btn.dataset.view));
-});
-
-function switchView(name) {
-    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
-    document.querySelectorAll('.nav-item').forEach(b => b.classList.remove('active'));
-
-    const view = document.getElementById(`v-${name}`);
-    const btn = document.querySelector(`.nav-item[data-view="${name}"]`);
-    if (view) view.classList.add('active');
-    if (btn) btn.classList.add('active');
-    if (name === 'cases') loadCases();
-    if (name === 'users') loadUsers();
-    if (name === 'account') loadAccount();
 }
 
-/* Header scroll effect */
-window.addEventListener('scroll', () => {
-    const header = document.getElementById('appHeader');
-    header.classList.toggle('scrolled', window.scrollY > 20);
-});
+function confirmFirst(title, text, yes) {
+    $('confirmTitle').textContent = title;
+    $('confirmText').textContent = text;
+    $('confirmYes').textContent = yes;
+    const box = $('confirm');
+    box.returnValue = '';
+    box.showModal();
+    return new Promise(done => { box.onclose = () => done(box.returnValue === 'yes'); });
+}
 
-/* ═══ UPLOAD ═══════════════════════════════════════════════ */
-const uploadBox = document.getElementById('uploadBox');
-const fileInput = document.getElementById('fileInput');
-const progressWrap = document.getElementById('progressWrap');
-const progressFill = document.getElementById('progressFill');
-const progressLabel = document.getElementById('progressLabel');
-const progressPct = document.getElementById('progressPct');
+/* ── Dates and names ──────────────────────────────────────── */
+/** The server sends UTC; SQLite leaves the zone out. */
+function date(text) {
+    const iso = text.replace(' ', 'T');
+    return new Date(/(Z|[+-]\d\d:?\d\d)$/.test(iso) ? iso : `${iso}Z`);
+}
+const when = text => date(text).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
+const whenExactly = text => date(text).toLocaleString([], { dateStyle: 'medium', timeStyle: 'long' });
 
-uploadBox.addEventListener('click', () => {
-    if (!Auth.isLoggedIn()) { showAuthModal(); return; }
-    fileInput.click();
-});
-uploadBox.addEventListener('dragover', e => { e.preventDefault(); uploadBox.classList.add('dragover'); });
-uploadBox.addEventListener('dragleave', () => uploadBox.classList.remove('dragover'));
-uploadBox.addEventListener('drop', e => {
-    e.preventDefault();
-    uploadBox.classList.remove('dragover');
-    if (!Auth.isLoggedIn()) { showAuthModal(); return; }
-    if (e.dataTransfer.files.length) processFiles(e.dataTransfer.files);
-});
-fileInput.addEventListener('change', () => { if (fileInput.files.length) processFiles(fileInput.files); });
+/** LIKELY_FAKE -> Likely fake */
+const words = code => code.charAt(0).toUpperCase() + code.slice(1).toLowerCase().replaceAll('_', ' ');
 
+/* ── Pages: the address says what is open, so Back, refresh and links work ── */
+let pageTimer;      // the next automatic refresh of the open page
+let pageNumber = 0; // answers for a page that was left are ignored
+
+const ROUTES = [
+    [/^#\/analysis\/(\w+)$/, 'analysis', openAnalysis, 'list'],
+    [/^#\/cases\/(\w+)$/, 'case', openCase, 'cases'],
+    [/^#\/cases$/, 'cases', loadCases],
+    [/^#\/users$/, 'users', loadUsers],
+    [/^#\/account$/, 'account', loadAccount],
+    [/^(#\/?)?$/, 'list', loadList],
+];
+
+async function route() {
+    if (!Auth.token) return showSignIn();
+    clearTimeout(pageTimer);
+    const page = ++pageNumber;
+    const [pattern, view, load, nav = view] = ROUTES.find(r => r[0].test(location.hash)) || ROUTES.at(-1);
+    document.querySelectorAll('[data-nav]').forEach(a => (a.dataset.nav === nav ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current')));
+    try {
+        await load(location.hash.match(pattern)?.[1], () => page === pageNumber);
+        if (page === pageNumber) showView(view);
+    } catch (err) {
+        if (page !== pageNumber || !Auth.token) return;
+        $('pageError').textContent = err.message;
+        showView('error');
+    }
+}
+
+function showView(name) {
+    const view = $(`v-${name}`);
+    if (!view.hidden) return;
+    document.querySelectorAll('.page > section').forEach(v => { v.hidden = v !== view; });
+    const title = view.querySelector('h1');
+    document.title = `${title.textContent} · SecureSight`;
+    window.scrollTo(0, 0);
+    title.focus();
+}
+
+/** A table row whose link covers the whole row. */
+function openRow(href, name, sub, ...cells) {
+    return el('tr', { className: 'open' },
+        el('td', { className: 'main' }, el('a', { href, title: name, textContent: name }), el('span', { className: 'sub', textContent: sub })), ...cells);
+}
+const cell = (text, className = '') => el('td', { className, textContent: text });
+const emptyRow = text => el('tr', {}, el('td', { className: 'empty', colSpan: 9, textContent: text }));
+const headRow = (...names) => el('tr', {}, ...names.map(([text, className = '']) => el('th', { textContent: text, className })));
+
+/* ── Analyses ─────────────────────────────────────────────── */
+const PAGE_SIZE = 20;
+let listPage = 1;
+let listRequest = 0;
+
+function verdictMark(a) {
+    if (a.status === 'failed') return el('span', { className: 'verdict v-failed', textContent: 'Could not be analysed' });
+    if (!a.verdict) return el('span', { className: 'verdict waiting', textContent: 'Analysing…' });
+    return el('span', { className: `verdict v-${a.verdict}`, textContent: words(a.verdict) });
+}
+
+const analysisHead = owner => headRow(['File'], ['Verdict'], ['Score', 'num'], ...(owner ? [['Uploaded by', 'opt']] : []), ['Added', 'opt']);
+const analysisRow = owner => a => openRow(`#/analysis/${a.analysis_id}`, a.filename, `${a.evidence_id} · ${a.media_type}`,
+    el('td', {}, verdictMark(a)),
+    cell(a.overall_score == null ? '' : Math.round(a.overall_score), 'num'),
+    ...(owner ? [cell(a.owner, 'opt')] : []),
+    cell(when(a.created_at), 'when opt'));
+
+async function loadList(_, stillOpen = () => true) {
+    clearTimeout(pageTimer);
+    const mine = ++listRequest;
+    $('drop').hidden = !canEdit();
+    $('listScope').hidden = !seesEveryone();
+    const everyone = seesEveryone() && $('listScope').value === 'everyone';
+    const query = new URLSearchParams({ page: listPage, per_page: PAGE_SIZE, everyone, q: $('listSearch').value.trim() });
+    if ($('listVerdict').value) query.set('verdict', $('listVerdict').value);
+
+    const { total, analyses } = await api(`/history?${query}`);
+    if (mine !== listRequest || !stillOpen()) return;  // a newer search already answered
+
+    const filtered = Boolean(query.get('q') || query.has('verdict'));
+    $('listHead').replaceChildren(analysisHead(everyone));
+    const rows = JSON.stringify([analyses, everyone, filtered]);
+    if (rows !== $('listRows').shown) {  // an automatic refresh must not move the keyboard focus for nothing
+        const focused = $('listRows').contains(document.activeElement) && document.activeElement.hash;
+        $('listRows').shown = rows;
+        $('listRows').replaceChildren(...(analyses.length ? analyses.map(analysisRow(everyone))
+            : [emptyRow(filtered ? 'Nothing matches this search.' : canEdit() ? 'No analyses yet. Choose a photo or video above to start.' : 'No analyses yet.')]));
+        if (focused) [...$('listRows').querySelectorAll('a')].find(a => a.hash === focused)?.focus();
+    }
+    const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+    $('listPager').hidden = pages === 1;
+    $('listInfo').textContent = `Page ${listPage} of ${pages}, ${total} in total`;
+    $('listPrev').disabled = listPage <= 1;
+    $('listNext').disabled = listPage >= pages;
+    if (analyses.some(a => ['pending', 'processing'].includes(a.status))) pageTimer = setTimeout(() => refreshList().catch(() => {}), 5000);
+}
+
+const refreshList = () => ($('v-list').hidden ? Promise.resolve() : loadList());
+const searchList = () => { listPage = 1; attempt('Could not load the analyses', refreshList); };
+let searchTimer;
+$('listSearch').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(searchList, 300); });
+$('listVerdict').addEventListener('change', searchList);
+$('listScope').addEventListener('change', searchList);
+$('listPrev').addEventListener('click', () => { listPage--; attempt('Could not load the page', refreshList); });
+$('listNext').addEventListener('click', () => { listPage++; attempt('Could not load the page', refreshList); });
+
+/* ── Uploading ────────────────────────────────────────────── */
+// Keep in step with ALLOWED_*_TYPES in config.py
 const VALID_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/tiff',
                      'video/mp4', 'video/avi', 'video/mov', 'video/webm', 'video/mkv',
                      'video/quicktime', 'video/x-msvideo', 'video/x-matroska', 'video/matroska'];
+const DROP_TEXT = $('dropText').textContent;
+let uploading = false;
 
-const STAGES = {  // stage from the server: [label, step to highlight]
-    queued:        ['Waiting in queue...'],
-    preprocessing: ['Extracting frames & detecting faces...', 'preprocess'],
-    pipelines:     ['Running detectors...', 'detect'],
-    visuals:       ['Generating heatmaps...', 'forensic'],
-    report:        ['Building PDF report...', 'report'],
-};
-
-/** Analyse files one after another. One file opens its result; several open the history. */
-async function processFiles(fileList) {
-    if (!Auth.isLoggedIn()) { showAuthModal(); return; }
+/** Send the files one after another. The server analyses them by itself, so the page may be closed after that. */
+async function upload(fileList) {
+    if (uploading) return;
     const files = [...fileList];
-    fileInput.value = '';  // so the same file can be chosen again
-    uploadBox.style.display = 'none';
-    progressWrap.classList.add('active');
-
     const problems = [];
-    let result;
+    let last;
+    uploading = true;
+    $('fileInput').disabled = true;
+    $('drop').classList.add('busy');
     for (const [i, file] of files.entries()) {
-        const prefix = files.length > 1 ? `File ${i + 1} of ${files.length} (${file.name}): ` : '';
+        $('dropText').textContent = `Uploading ${files.length > 1 ? `${i + 1} of ${files.length}: ` : ''}${file.name}. Keep this page open.`;
         try {
-            result = await analyseFile(file, prefix);
+            if (file.size > 500 * 1024 * 1024) throw new Error('larger than 500 MB');
+            if (!VALID_TYPES.includes(file.type)) throw new Error('not a supported photo or video format');
+            const body = new FormData();
+            body.append('file', file);
+            last = await api('/analyze', 'POST', body);
+            refreshList().catch(() => {});
         } catch (err) {
             problems.push(`${file.name}: ${err.message}`);
-            if (!Auth.isLoggedIn()) break;
+            if (!Auth.token) break;
         }
     }
-
-    progressWrap.classList.remove('active');
-    uploadBox.style.display = '';
-    historyPage = 1;
-    loadHistory();
-    if (files.length > 1) switchView('history');
-    else if (result) { renderResults(result); switchView('results'); }
-    if (problems.length) alert(`Not analysed:\n${problems.join('\n')}`);
+    uploading = false;
+    $('fileInput').disabled = false;
+    $('fileInput').value = '';  // so the same file can be chosen again
+    $('drop').classList.remove('busy');
+    $('dropText').textContent = DROP_TEXT;
+    if (problems.length) notify(`Not uploaded\n${problems.join('\n')}`, true);
+    if (last?.cached) notify(`${files.length > 1 ? 'Some of these files were' : 'This file was'} uploaded before, so you see the earlier result.`);
+    if (files.length === 1 && last && !$('v-list').hidden) location.hash = `#/analysis/${last.analysis_id}`;
 }
 
-async function analyseFile(file, prefix) {
-    if (file.size > 500 * 1024 * 1024) throw new Error('larger than 500 MB');
-    if (file.type && !VALID_TYPES.includes(file.type)) throw new Error(`unsupported file type ${file.type}`);
+$('fileInput').addEventListener('change', e => { if (e.target.files.length) upload(e.target.files); });
+$('drop').addEventListener('dragover', e => { e.preventDefault(); $('drop').classList.add('over'); });
+$('drop').addEventListener('dragleave', () => $('drop').classList.remove('over'));
+$('drop').addEventListener('drop', e => {
+    e.preventDefault();
+    $('drop').classList.remove('over');
+    if (e.dataTransfer.files.length) upload(e.dataTransfer.files);
+});
+window.addEventListener('beforeunload', e => { if (uploading) e.preventDefault(); });
 
-    document.querySelectorAll('.progress-step').forEach(s => s.classList.remove('active', 'done'));
-    setProgress(3, `${prefix}Uploading...`);
-    const body = new FormData();
-    body.append('file', file);
-    const submitted = await api('/analyze', { method: 'POST', body });
-    if (submitted.status === 'completed') return submitted;  // same file analysed before
-
-    const path = `/results/${submitted.analysis_id}`;
-    const giveUp = Date.now() + 30 * 60 * 1000;
-    while (Date.now() < giveUp) {
-        await new Promise(r => setTimeout(r, 2000));
-        let prog;
-        try {
-            prog = await api(`${path}/progress`);
-        } catch (err) {
-            if (!Auth.isLoggedIn()) throw err;
-            continue;  // a short network problem: ask again
-        }
-        if (prog.status === 'failed') throw new Error('the analysis failed. Its chain of custody shows why');
-        if (prog.status === 'completed') return api(path);
-        const [label, step] = STAGES[prog.stage] || ['Analysing...'];
-        setProgress(prog.pct, prefix + label);
-        if (step) activateStep(step);
-    }
-    throw new Error('still running after 30 minutes. It will appear in History when it is done');
-}
-
-function setProgress(pct, label) {
-    progressFill.style.width = `${pct}%`;
-    progressPct.textContent = `${Math.round(pct)}%`;
-    if (label) progressLabel.textContent = label;
-}
-
-function activateStep(name) {
-    document.querySelectorAll('.progress-step').forEach(s => {
-        if (s.dataset.step === name) s.classList.add('active');
-        else if (s.classList.contains('active')) { s.classList.remove('active'); s.classList.add('done'); }
-    });
-}
-
-/* ═══ RESULTS ══════════════════════════════════════════════ */
+/* ── One analysis ─────────────────────────────────────────── */
 const DETECTORS = {
-    face_swap: 'Face-Swap Detector', efficientnet: 'EfficientNet-B4', xception: 'XceptionNet',
-    audio: 'Audio Deepfake', lipsync: 'Lip-Sync Verify',
-    ela: 'Error Level Analysis', copy_move: 'Copy-Move Detection',
-    jpeg_ghost: 'JPEG Ghost', exif: 'EXIF Metadata',
-    eye_reflection: 'Eye Reflection', shadow: 'Shadow / Lighting',
-    noise: 'Noise Pattern', frequency: 'Frequency Domain',
-    biometric: 'Biometric Mesh', temporal: 'Temporal Consistency',
-    ai_ensemble: 'Main AI Detector',
+    ai_ensemble: 'Main AI detector', face_swap: 'Face-swap detector', xception: 'XceptionNet',
+    audio: 'Voice', lipsync: 'Lip-sync', ela: 'Error level analysis', copy_move: 'Copied areas',
+    jpeg_ghost: 'Mixed JPEG quality', exif: 'Metadata', eye_reflection: 'Eye reflections', shadow: 'Shadow and light',
+    noise: 'Sensor noise', frequency: 'Fine detail', biometric: 'Face shape', temporal: 'Changes between frames',
+};
+const VIEWS = {
+    original: ['Original', ''],
+    flagged_face: ['Flagged face', 'The face that looked swapped the most.'],
+    ela: ['Error levels', 'Bright areas reacted differently to being saved again. An edit can cause this, but so can sharp edges and text.'],
+    copy_move: ['Copied areas', 'Areas that look copied from elsewhere in the picture. Repeating patterns can cause this too.'],
+};
+const MEANING = {
+    AUTHENTIC: 'No sign of faking was found. That does not prove the file is real, because some fakes are missed.',
+    LIKELY_AUTHENTIC: 'No strong sign of faking was found. That does not prove the file is real, because some fakes are missed.',
+    SUSPICIOUS: 'Something looks off, but not enough to call it fake. A person should look at this one.',
+    LIKELY_FAKE: 'There are strong signs of faking. Real files are sometimes flagged too, so check the evidence before you act on this.',
+    CONFIRMED_FAKE: 'Several detectors found strong signs of faking. Check the evidence before you act on this.',
+};
+const STAGES = {
+    queued: 'Waiting for a free worker', preprocessing: 'Reading the file and finding faces', pipelines: 'Running the detectors',
+    visuals: 'Drawing the maps', report: 'Writing the report',
+};
+const ACTIONS = {
+    evidence_intake: 'File received', analysis_start: 'Analysis started', analysis_complete: 'Analysis finished',
+    analysis_failed: 'Analysis failed', analysis_deleted: 'Analysis deleted', duplicate_submission: 'Same file uploaded again',
 };
 
-function renderResults(data) {
-    if (!data) return;
+let blobUrls = [];
+let current;  // the analysis on screen
 
+/** What decided the verdict, in words. The limits are those of ensemble.py. */
+function reasons(data) {
+    const score = name => data.pipeline_scores.find(p => p.pipeline === name)?.score;
+    const failed = data.failed_pipelines;
+    const pct = x => `${Math.round(x * 100)}%`;
+    const face = score('face_swap');
+    const main = score('ai_ensemble');
+    const out = [];
+    if (face >= 0.35) out.push(`A face looks swapped (${pct(face)}). This alone raised the score.`);
+    else if (face != null) out.push(`No face looks swapped (${pct(face)}).`);
+    else if (failed.includes('face_swap')) out.push('The face-swap check could not run, so a swapped face would not show here.');
+    else out.push('No face was found, so a face swap could not be checked.');
+    if (main != null) {
+        const signs = main >= 0.5 ? 'strong signs' : main >= 0.04 ? 'weak signs' : 'no signs';
+        out.push(`The main AI detector sees ${signs} of AI generation (${pct(main)}).`);
+    }
+    if (data.media_type === 'video') out.push('Videos that are entirely AI-made are often missed. For those, this check can lead to Suspicious at most.');
+    const rest = failed.filter(p => p !== 'face_swap').map(p => DETECTORS[p] || p);
+    if (rest.length) out.push(`Could not run on this file, so not counted: ${rest.join(', ')}.`);
+    return out;
+}
+
+function showFinding(data) {
     const score = data.overall_score ?? 0;
-    const color = verdictColor(data.verdict);
+    const edges = [0, ...data.verdict_limits, 100];
+    const band = edges.findLastIndex((from, i) => i < edges.length - 1 && score >= from);
+    const scale = el('div', { className: 'scale', role: 'img', ariaLabel: `Score ${Math.round(score)} on a scale from 0, real, to 100, fake` },
+        ...edges.slice(1).map((to, i) => {
+            const part = el('span', { className: i === band ? 'on' : '' });
+            part.style.flex = `${to - edges[i]} 0 0`;
+            return part;
+        }));
+    const marker = el('i');
+    marker.style.left = `${score}%`;
+    scale.append(marker);
 
-    // Gauge
-    const arc = document.getElementById('gaugeArc');
-    const num = document.getElementById('gaugeNum');
-    const circ = 2 * Math.PI * 90;
-    arc.style.stroke = color;
-    arc.style.color = color;
-    setTimeout(() => { arc.style.strokeDashoffset = circ * (1 - score / 100); }, 80);
-    animateNum(num, 0, score, 1800);
-
-    // Verdict pill
-    const pill = document.getElementById('verdictPill');
-    pill.textContent = (data.verdict || '—').replace(/_/g, ' ');
-    pill.className = `verdict-pill verdict-${data.verdict}`;
-
-    const notes = [];
-    if ((data.verdict || '').includes('AUTHENTIC')) notes.push('No sign of AI generation was found. This does not prove the file is real: some fakes are missed.');
-    const skipped = (data.failed_pipelines || []).map(p => DETECTORS[p] || p);
-    if (skipped.length) notes.push(`Could not run on this file, so not counted: ${skipped.join(', ')}.`);
-    document.getElementById('resultNotes').replaceChildren(...notes.map(text => el('p', { textContent: text })));
-
-    // Evidence info — use textContent to prevent XSS
-    document.getElementById('eid').textContent = data.evidence_id || '—';
-    document.getElementById('ehash').textContent = data.sha256 || '—';
-    document.getElementById('efname').textContent = data.filename || '—';
-
-    // Cached badge — shown when dedup hit (same file already analysed)
-    const cachedBadge = document.getElementById('cachedBadge');
-    if (cachedBadge) {
-        cachedBadge.style.display = data.cached ? 'inline-flex' : 'none';
-    }
-
-    // Pipeline list
-    const list = document.getElementById('pipelineList');
-    list.innerHTML = '';
-
-    const icons = {
-        face_swap: '🎭', efficientnet: '🧠', xception: '🔍', audio: '🎵', lipsync: '👄',
-        ela: '📊', copy_move: '📋', jpeg_ghost: '👻', exif: '📷',
-        eye_reflection: '👁️', shadow: '💡', noise: '📡',
-        frequency: '📈', biometric: '🧬', temporal: '🎬', ai_ensemble: '🤖',
-    };
-    (data.pipeline_scores || []).forEach((p, i) => {
-        const pct = (p.score * 100).toFixed(1);
-        const barCol = scoreGradient(p.score);
-
-        const el = document.createElement('div');
-        el.className = 'pipe-item';
-
-        // Build pipeline item with safe text (no innerHTML for user data)
-        const iconEl = document.createElement('div');
-        iconEl.className = `pipe-icon t${p.tier}`;
-        iconEl.textContent = icons[p.pipeline] || '🔧';
-
-        const infoEl = document.createElement('div');
-        infoEl.className = 'pipe-info';
-        const nameEl = document.createElement('div');
-        nameEl.className = 'pipe-name';
-        nameEl.textContent = DETECTORS[p.pipeline] || p.pipeline;
-        const barTrack = document.createElement('div');
-        barTrack.className = 'pipe-bar-track';
-        const barFill = document.createElement('div');
-        barFill.className = 'pipe-bar-fill';
-        barFill.style.background = barCol;
-        barTrack.appendChild(barFill);
-        infoEl.appendChild(nameEl);
-        infoEl.appendChild(barTrack);
-
-        const scoreEl = document.createElement('span');
-        scoreEl.className = 'pipe-score';
-        scoreEl.style.color = barCol;
-        scoreEl.textContent = `${pct}%`;
-
-        const timeEl = document.createElement('span');
-        timeEl.className = 'pipe-time';
-        timeEl.textContent = `${p.execution_ms}ms`;
-
-        el.appendChild(iconEl);
-        el.appendChild(infoEl);
-        el.appendChild(scoreEl);
-        el.appendChild(timeEl);
-        list.appendChild(el);
-
-        setTimeout(() => {
-            barFill.style.width = `${pct}%`;
-        }, 150 + i * 60);
-    });
-
-    // Report / Custody buttons
-    document.getElementById('btnReport').onclick = async () => {
-        if (!data.report_url) return;
-        try {
-            // Must go through authFetch: a plain link cannot send the login token
-            const res = await authFetch(`${window.location.origin}${data.report_url}`);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const link = document.createElement('a');
-            link.href = URL.createObjectURL(await res.blob());
-            link.download = `SecureSight_Report_${data.analysis_id}.pdf`;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-        } catch (e) {
-            alert(`Could not download the report: ${e.message}`);
-        }
-    };
-    document.getElementById('btnCustody').onclick = () => {
-        loadCustody(data.analysis_id);
-        switchView('forensic');
-    };
-
-    document.getElementById('btnDelete').onclick = () => deleteAnalysis(data);
-    fillCasePicker(data);
-
-    // Forensic viewer setup
-    setupForensic(data);
+    const checks = data.pipeline_scores.filter(p => !['ai_ensemble', 'face_swap'].includes(p.pipeline)).sort((a, b) => b.score - a.score);
+    $('finding').className = `finding v-${data.verdict}`;
+    $('finding').replaceChildren(
+        el('p', { className: 'label', textContent: words(data.verdict) }),
+        el('p', { className: 'score', textContent: `Score ${Math.round(score)} of 100` }),
+        scale,
+        el('div', { className: 'scale-ends' }, el('span', { textContent: 'Real' }), el('span', { textContent: 'Fake' })),
+        el('h2', { textContent: 'What this means' }),
+        el('p', { textContent: MEANING[data.verdict] }),
+        el('h2', { textContent: 'Why' }),
+        el('ul', {}, ...reasons(data).map(textContent => el('li', { textContent }))),
+        ...(checks.length ? [el('details', {},
+            el('summary', { textContent: `${checks.length} smaller checks` }),
+            el('p', { className: 'hint', textContent: 'These hardly move the score. On their own, none of them tells real from fake reliably.' }),
+            el('div', { className: 'checks' }, ...checks.flatMap(p => [
+                el('span', { textContent: DETECTORS[p.pipeline] || p.pipeline }), el('meter', { value: p.score, ariaLabel: `${Math.round(p.score * 100)}%` }),
+                el('b', { textContent: `${Math.round(p.score * 100)}%` })])))] : []));
 }
 
-function animateNum(el, from, to, dur) {
-    const start = performance.now();
-    (function tick(now) {
-        const p = Math.min((now - start) / dur, 1);
-        const e = 1 - Math.pow(1 - p, 4);
-        el.textContent = (from + (to - from) * e).toFixed(1);
-        if (p < 1) requestAnimationFrame(tick);
-    })(performance.now());
+async function openAnalysis(id, stillOpen) {
+    const data = await api(`/results/${id}`);
+    if (!stillOpen()) return;
+    const isNew = current?.analysis_id !== id || current.status !== data.status;
+    current = data;
+    const done = data.status === 'completed';
+    $('aName').textContent = data.filename;
+    $('aMeta').textContent = `${data.evidence_id} · ${words(data.media_type)} · added ${when(data.created_at)}`;
+    $('aHash').textContent = data.sha256;
+    $('aReport').hidden = !data.report_url;
+    $('aDelete').hidden = !canEdit();
+    $('casePicker').hidden = !(canEdit() && done);
+    if (isNew) {
+        showTabs(data);
+        showPicture('original');
+        showExif(data);
+    }
+    loadCustody(id, stillOpen, data);
+    if (data.status === 'failed') $('finding').replaceChildren();  // loadCustody fills in the cause
+    if (done) {
+        showFinding(data);
+        fillCasePicker(stillOpen);
+    } else if (data.status !== 'failed') {
+        $('finding').className = 'finding';
+        const [label, bar] = [el('p', { className: 'score', textContent: 'Starting' }), el('progress', { max: 100, value: 3 })];
+        $('finding').replaceChildren(el('p', { className: 'label', textContent: 'Analysing…' }), bar, label,
+            el('p', { className: 'hint', textContent: 'You can leave this page. The analysis carries on, and the result will be under Analyses.' }));
+        watchProgress(id, stillOpen, label, bar);
+    }
 }
 
-/* ═══ FORENSIC VIEWER ══════════════════════════════════════ */
-
-// Track blob URLs so we can revoke them and avoid memory leaks
-let _forensicBlobs = {};
-
-function setupForensic(data) {
-    // Normalise heatmap URL map: tab-key → relative API URL
-    const heatmapMap = {};
-    (data.heatmap_urls || []).forEach(u => {
-        // flagged face tab
-        if (u.includes('flagged_face')) heatmapMap['flagged_face'] = u;
-        // ela tab
-        if (u.includes('ela')) heatmapMap['ela'] = u;
-        // copy_move tab
-        if (u.includes('copy_move')) heatmapMap['copy_move'] = u;
-    });
-
-    // Revoke old blobs from previous analysis
-    Object.values(_forensicBlobs).forEach(b => URL.revokeObjectURL(b));
-    _forensicBlobs = {};
-
-    const viewer = document.getElementById('viewer');
-
-    // Helper — fetch image with auth and render as blob URL
-    async function showAuthImage(apiRelUrl, altText) {
-        viewer.innerHTML = '<div class="viewer-placeholder" style="animation:pulse 1s infinite">Loading…</div>';
-        try {
-            const fullUrl = `${window.location.origin}${apiRelUrl}`;
-            const res = await authFetch(fullUrl);
-            if (!res.ok) throw new Error(`HTTP ${res.status}`);
-            const blob = await res.blob();
-            const blobUrl = URL.createObjectURL(blob);
-            _forensicBlobs[altText] = blobUrl;
-
-            viewer.innerHTML = '';
-            const isVideo = blob.type.startsWith('video/');
-            const img = document.createElement(isVideo ? 'video' : 'img');
-            if (isVideo) {
-                img.controls = true;
-                img.onerror = () => showPlaceholder('This browser cannot play this video format');
-            }
-            img.src = blobUrl;
-            img.alt = altText;
-            img.style.cssText = 'max-width:100%;max-height:500px;border-radius:8px;display:block;margin:auto';
-            viewer.appendChild(img);
-        } catch (e) {
-            viewer.innerHTML = '';
-            const p = document.createElement('div');
-            p.className = 'viewer-placeholder';
-            p.textContent = `Could not load ${altText}: ${e.message}`;
-            viewer.appendChild(p);
-        }
-    }
-
-    function showPlaceholder(text) {
-        viewer.innerHTML = '';
-        const p = document.createElement('div');
-        p.className = 'viewer-placeholder';
-        p.textContent = text;
-        viewer.appendChild(p);
-    }
-
-    document.querySelectorAll('#fTabs .ftab').forEach(tab => {
-        // Remove old listeners by cloning
-        const fresh = tab.cloneNode(true);
-        tab.parentNode.replaceChild(fresh, tab);
-        fresh.addEventListener('click', () => {
-            document.querySelectorAll('#fTabs .ftab').forEach(t => t.classList.remove('active'));
-            fresh.classList.add('active');
-
-            const key = fresh.dataset.tab;
-
-            if (key === 'original') {
-                if (data.analysis_id) {
-                    showAuthImage(`/api/v1/results/${data.analysis_id}/original`, 'Original evidence file');
-                } else {
-                    showPlaceholder('No analysis loaded');
-                }
-            } else if (heatmapMap[key]) {
-                showAuthImage(heatmapMap[key], key);
-            } else {
-                showPlaceholder(`${key.replace(/_/g, ' ')} — not generated for this file`);
-            }
-        });
-    });
-
-    // Auto-load original on analysis complete
-    if (data.analysis_id) {
-        showAuthImage(`/api/v1/results/${data.analysis_id}/original`, 'Original evidence file');
-        // Mark original tab active
-        document.querySelectorAll('#fTabs .ftab').forEach(t => {
-            t.classList.toggle('active', t.dataset.tab === 'original');
-        });
-    } else {
-        showPlaceholder('No analysis loaded');
-    }
-
-    // EXIF
-    renderExif(data.exif_data);
+function watchProgress(id, stillOpen, label, bar) {
+    pageTimer = setTimeout(async () => {
+        // A short network problem: ask again
+        const now = await api(`/results/${id}/progress`).catch(() => ({ stage: 'unknown' }));
+        if (!stillOpen() || !Auth.token) return;
+        if (['completed', 'failed'].includes(now.status)) return route();
+        if (now.pct) bar.value = now.pct;
+        label.textContent = STAGES[now.stage] || label.textContent;
+        watchProgress(id, stillOpen, label, bar);
+    }, 2000);
 }
 
-
-function renderExif(exif) {
-    const el = document.getElementById('exifList');
-    if (!exif || Object.keys(exif).length === 0) {
-        el.innerHTML = '';
-        const msg = document.createElement('div');
-        msg.style.cssText = 'grid-column:1/-1; text-align:center; color:var(--text-500); padding:1.5rem';
-        msg.textContent = 'No EXIF metadata — data may have been stripped';
-        el.appendChild(msg);
-        return;
-    }
-
-    const warnings = ['photoshop', 'gimp', 'faceapp', 'faceswap', 'deepfacelab'];
-    const priority = ['Image Make', 'Image Model', 'EXIF DateTimeOriginal', 'Image Software', 'EXIF ExifImageWidth', 'EXIF ExifImageLength'];
-    const sorted = [...new Set([...priority.filter(k => exif[k]), ...Object.keys(exif)])];
-
-    el.innerHTML = '';
-    sorted.slice(0, 16).forEach(key => {
-        const val = String(exif[key]);
-        const isAlert = warnings.some(w => val.toLowerCase().includes(w));
-
-        const entry = document.createElement('div');
-        entry.className = `exif-entry${isAlert ? ' alert' : ''}`;
-
-        const keyEl = document.createElement('div');
-        keyEl.className = 'exif-key';
-        keyEl.textContent = key;
-
-        const valEl = document.createElement('div');
-        valEl.className = 'exif-val';
-        valEl.textContent = val;  // textContent — NOT innerHTML (XSS prevention)
-
-        entry.appendChild(keyEl);
-        entry.appendChild(valEl);
-        el.appendChild(entry);
-    });
+/** The tabs above the evidence: only the pictures that exist for this file. */
+function showTabs(data) {
+    const made = data.heatmap_urls.map(u => new URL(u, location.origin).searchParams.get('type'));
+    const maps = Object.keys(VIEWS).filter(key => made.includes(key));
+    $('viewTabs').replaceChildren(...['original', ...maps].map(key => el('button', { type: 'button', textContent: VIEWS[key][0], value: key, onclick: () => showPicture(key) })));
+    $('viewTabs').hidden = !maps.length;
 }
 
-async function loadCustody(id) {
-    const tl = document.getElementById('custodyTl');
+/** Show one picture of the evidence. Files need the sign-in token, so a plain <img src> cannot fetch them. */
+async function showPicture(key) {
+    const { analysis_id: id } = current;
+    const shown = () => current.analysis_id === id && $('viewer').dataset.key === key;
+    $('viewer').dataset.key = key;
+    $('viewer').replaceChildren(el('p', { textContent: 'Loading…' }));
+    $('viewHint').textContent = VIEWS[key][1];
+    document.querySelectorAll('#viewTabs button').forEach(b => b.setAttribute('aria-pressed', b.value === key));
     try {
-        const res = await authFetch(`${API}/results/${id}/custody`);
-        if (!res.ok) throw new Error('Failed');
-        const logs = await res.json();
-        if (!logs.length) {
-            tl.innerHTML = '';
-            const msg = document.createElement('div');
-            msg.style.cssText = 'color:var(--text-500);padding:1rem';
-            msg.textContent = 'No entries';
-            tl.appendChild(msg);
-            return;
-        }
-
-        const actionLabels = {
-            evidence_intake: '📥 Evidence Intake',
-            analysis_start: '🔬 Analysis Started',
-            analysis_complete: '✅ Analysis Completed',
-            analysis_failed: '❌ Analysis Failed',
-            analysis_deleted: '🗑️ Analysis Deleted',
-            duplicate_submission: '♻️ Same File Uploaded Again',
-        };
-
-        tl.innerHTML = '';
-        logs.forEach(l => {
-            const item = document.createElement('div');
-            item.className = 'tl-item';
-
-            const timeEl = document.createElement('div');
-            timeEl.className = 'tl-time';
-            timeEl.textContent = l.timestamp;
-
-            const actionEl = document.createElement('div');
-            actionEl.className = 'tl-action';
-            actionEl.textContent = actionLabels[l.action] || l.action;
-
-            const detailEl = document.createElement('div');
-            detailEl.className = 'tl-detail';
-            detailEl.textContent = l.details;
-
-            item.appendChild(timeEl);
-            item.appendChild(actionEl);
-            item.appendChild(detailEl);
-
-            if (l.file_hash) {
-                const hashEl = document.createElement('div');
-                hashEl.className = 'tl-hash';
-                hashEl.textContent = `SHA-256: ${l.file_hash.slice(0, 40)}…`;
-                item.appendChild(hashEl);
-            }
-
-            tl.appendChild(item);
-        });
-    } catch {
-        tl.innerHTML = '';
-        const msg = document.createElement('div');
-        msg.style.cssText = 'color:var(--text-500);padding:1rem';
-        msg.textContent = 'Could not load custody log';
-        tl.appendChild(msg);
-    }
-}
-
-/* ═══ HISTORY ══════════════════════════════════════════════ */
-const HISTORY_PAGE_SIZE = 20;
-let historyPage = 1;
-let historyRequest = 0;
-
-function analysisRow(a) {
-    const verdict = a.verdict
-        ? el('span', { className: `verdict-pill verdict-${a.verdict}`, style: 'padding:4px 12px; font-size:0.7rem', textContent: a.verdict.replace(/_/g, ' ') })
-        : '—';
-    return linkRow(() => loadById(a.analysis_id),
-        el('td', { className: 'mono text-accent', textContent: a.evidence_id }),
-        el('td', { title: a.filename, textContent: a.filename.length > 28 ? a.filename.slice(0, 28) + '…' : a.filename }),
-        el('td', { textContent: a.media_type }),
-        el('td', {}, el('strong', { textContent: a.overall_score != null ? a.overall_score.toFixed(1) : '—' })),
-        el('td', {}, verdict),
-        el('td', { textContent: a.status }),
-        el('td', { className: 'mono', style: 'color:var(--text-400)', textContent: new Date(a.created_at).toLocaleString() }));
-}
-
-function messageRow(text) {
-    return el('tr', {}, el('td', { colSpan: 7, className: 'table-empty', textContent: text }));
-}
-
-async function loadHistory() {
-    if (!Auth.isLoggedIn()) return;
-    const request = ++historyRequest;
-    const params = new URLSearchParams({ page: historyPage, per_page: HISTORY_PAGE_SIZE, q: document.getElementById('historySearch').value.trim() });
-    const verdict = document.getElementById('historyVerdict').value;
-    if (verdict) params.set('verdict', verdict);
-
-    let rows, total = 0;
-    try {
-        const data = await api(`/history?${params}`);
-        total = data.total;
-        rows = data.analyses.map(analysisRow);
-        if (!rows.length) rows = [messageRow(params.get('q') || verdict ? 'Nothing matches' : 'No analyses recorded')];
+        const res = await request(`${API}/results/${id}/${key === 'original' ? 'original' : `heatmap?type=${key}`}`);
+        if (!res.ok) throw new Error(errorText(await res.json().catch(() => ({})), res));
+        const blob = await res.blob();
+        if (!shown()) return;
+        blobUrls.forEach(u => URL.revokeObjectURL(u));
+        blobUrls = [URL.createObjectURL(blob)];
+        const isVideo = blob.type.startsWith('video/');
+        const media = el(isVideo ? 'video' : 'img', { src: blobUrls[0], onerror: () => $('viewer').replaceChildren(el('p', { textContent: 'Your browser cannot show this format. The analysis is not affected.' })) });
+        if (isVideo) media.controls = true;
+        else media.alt = key === 'original' ? current.filename : VIEWS[key][0];
+        $('viewer').replaceChildren(media);
     } catch (err) {
-        rows = [messageRow(`Could not load the history: ${err.message}`)];
+        if (shown()) $('viewer').replaceChildren(el('p', { textContent: `Could not load the picture: ${err.message}` }));
     }
-    if (request !== historyRequest) return;  // a newer search already answered
-
-    document.getElementById('historyTbody').replaceChildren(...rows);
-    const pages = Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE));
-    document.getElementById('historyInfo').textContent = `Page ${historyPage} of ${pages} · ${total} total`;
-    document.getElementById('historyPrev').disabled = historyPage <= 1;
-    document.getElementById('historyNext').disabled = historyPage >= pages;
 }
 
-let searchTimer;
-document.getElementById('historySearch').addEventListener('input', () => {
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => { historyPage = 1; loadHistory(); }, 300);
+const EDITORS = ['photoshop', 'gimp', 'faceapp', 'faceswap', 'deepfacelab'];
+const EXIF_FIRST = ['Image Make', 'Image Model', 'EXIF DateTimeOriginal', 'Image Software'];
+
+function showExif(data) {
+    const exif = data.exif_data || {};
+    const keys = [...new Set([...EXIF_FIRST.filter(k => exif[k]), ...Object.keys(exif)])];
+    const list = names => el('dl', { className: 'facts' }, ...names.flatMap(k => {
+        const value = String(exif[k]);
+        const edited = EDITORS.some(w => value.toLowerCase().includes(w));
+        return [el('dt', { textContent: k }), el('dd', { textContent: value }, ...(edited ? [' ', el('span', { className: 'flag', textContent: '(editing software)' })] : []))];
+    }));
+    $('exif').replaceChildren(...(!keys.length
+        ? [el('p', { className: 'muted', textContent: data.status === 'completed' ? 'None. Messengers and websites usually remove it, so this proves nothing by itself.' : 'Not read yet.' })]
+        : [list(keys.slice(0, 10)), ...(keys.length > 10 ? [el('details', {}, el('summary', { textContent: `${keys.length - 10} more` }), list(keys.slice(10)))] : [])]));
+}
+
+async function loadCustody(id, stillOpen, data) {
+    let items, failure = '';
+    try {
+        const log = await api(`/results/${id}/custody`);
+        failure = log.findLast(l => l.action === 'analysis_failed')?.details || '';
+        items = log.map(l => el('li', {}, el('time', { textContent: whenExactly(l.timestamp) }),
+            el('div', {}, el('strong', { textContent: ACTIONS[l.action] || words(l.action) }), ` by ${l.actor}`, el('p', { className: 'hint', textContent: l.details }))));
+    } catch (err) {
+        items = [el('li', { textContent: `Could not load the log: ${err.message}` })];
+    }
+    if (!stillOpen()) return;
+    $('custody').replaceChildren(...items);
+    if (data.status !== 'failed') return;
+    $('finding').className = 'finding v-failed';
+    $('finding').replaceChildren(el('p', { className: 'label', textContent: 'Could not be analysed' }),
+        el('p', { className: 'score', textContent: 'There is no verdict for this file. Upload it again to retry.' }), el('p', { className: 'hint', textContent: failure }));
+}
+
+async function fillCasePicker(stillOpen) {
+    const picker = $('casePicker');
+    const cases = (await api('/cases').catch(() => [])).filter(c => c.status !== 'closed');
+    if (!stillOpen()) return;
+    picker.replaceChildren(el('option', { value: '', textContent: cases.length ? 'Add to case…' : 'No open cases' }),
+        ...cases.map(c => el('option', { value: c.case_id, textContent: c.name })));
+    picker.disabled = !cases.length;
+}
+
+$('casePicker').addEventListener('change', async e => {
+    const { value, selectedOptions: [{ textContent: name }] } = e.target;
+    e.target.value = '';
+    await attempt('Could not add it to the case', async () => {
+        await api(`/cases/${value}/evidence`, 'POST', { analysis_id: current.analysis_id });
+        notify(`Added to ${name}.`);
+    });
 });
-document.getElementById('historyVerdict').addEventListener('change', () => { historyPage = 1; loadHistory(); });
-document.getElementById('historyPrev').addEventListener('click', () => { historyPage--; loadHistory(); });
-document.getElementById('historyNext').addEventListener('click', () => { historyPage++; loadHistory(); });
 
-async function loadById(id) {
-    try {
-        const data = await api(`/results/${id}`);
-        if (data.status === 'completed') {
-            renderResults(data);
-            switchView('results');
-        } else if (data.status === 'failed') {
-            loadCustody(id);  // shows why
-            switchView('forensic');
-        } else {
-            alert('This analysis is still running.');
-        }
-    } catch (err) {
-        alert(`Could not open the analysis: ${err.message}`);
-    }
+$('aReport').addEventListener('click', () => attempt('Could not download the report', async () => {
+    const res = await request(current.report_url);
+    if (!res.ok) throw new Error(errorText(await res.json().catch(() => ({})), res));
+    const link = el('a', { href: URL.createObjectURL(await res.blob()), download: `SecureSight_${current.evidence_id}.pdf` });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+}));
+
+$('copyHash').addEventListener('click', () => attempt('Could not copy', async () => {
+    if (!navigator.clipboard) throw new Error('the browser allows this only over HTTPS. Select the text instead');
+    await navigator.clipboard.writeText(current.sha256);
+    notify('SHA-256 copied.');
+}));
+
+$('aDelete').addEventListener('click', async () => {
+    const { analysis_id: id, filename } = current;
+    if (!await confirmFirst(`Delete ${filename}?`, 'This removes the file, its result and its report. It cannot be undone. The chain of custody is kept.', 'Delete')) return;
+    await attempt('Not deleted', async () => {
+        await api(`/results/${id}`, 'DELETE');
+        notify(`${filename} was deleted.`);
+        location.hash = '#/';
+    });
+});
+
+/* ── Cases ────────────────────────────────────────────────── */
+const caseStatus = s => (s === 'review' ? 'In review' : words(s));
+
+async function loadCases(_, stillOpen) {
+    const cases = await api('/cases');
+    if (!stillOpen()) return;
+    const owner = seesEveryone();
+    $('caseForm').hidden = !canEdit();
+    $('caseHead').replaceChildren(headRow(['Case'], ['Status'], ['Evidence', 'num'], ...(owner ? [['Opened by', 'opt']] : []), ['Opened', 'opt']));
+    $('caseRows').replaceChildren(...(cases.length ? cases.map(c => openRow(`#/cases/${c.case_id}`, c.name, c.reference || 'No reference',
+        cell(caseStatus(c.status)), cell(c.evidence_count, 'num'), ...(owner ? [cell(c.owner, 'opt')] : []), cell(when(c.created_at), 'when opt')))
+        : [emptyRow(canEdit() ? 'No cases yet. A case keeps the evidence and notes of one investigation together.' : 'No cases yet.')]));
 }
 
-async function deleteAnalysis(data) {
-    if (!data.analysis_id) return;
-    if (!confirm(`Delete "${data.filename}" and its report? This cannot be undone. The chain of custody log is kept.`)) return;
-    try {
-        await api(`/results/${data.analysis_id}`, { method: 'DELETE' });
-        renderResults({});
-        loadHistory();
-        switchView('history');
-    } catch (err) {
-        alert(`Could not delete: ${err.message}`);
-    }
-}
-
-/* ═══ CASES ════════════════════════════════════════════════ */
-async function loadCases() {
-    if (!Auth.isLoggedIn()) return;
-    let rows;
-    try {
-        rows = (await api('/cases')).map(c => linkRow(() => openCase(c.case_id),
-            el('td', {}, el('strong', { textContent: c.name })),
-            el('td', { className: 'mono', textContent: c.reference || '—' }),
-            el('td', { textContent: c.status.replace(/_/g, ' ') }),
-            el('td', { textContent: c.evidence_count }),
-            el('td', { className: 'mono', textContent: new Date(c.created_at).toLocaleDateString() })));
-        if (!rows.length) rows = [messageRow('No cases yet. Create the first one above.')];
-    } catch (err) {
-        rows = [messageRow(`Could not load the cases: ${err.message}`)];
-    }
-    document.getElementById('caseTbody').replaceChildren(...rows);
-}
-
-document.getElementById('caseForm').addEventListener('submit', async e => {
+$('caseForm').addEventListener('submit', e => {
     e.preventDefault();
-    const form = e.target;
-    try {
-        const created = await api('/cases', { method: 'POST', body: { name: form.elements.name.value.trim(), reference: form.elements.reference.value.trim() } });
-        form.reset();
-        loadCases();
-        openCase(created.case_id);
-    } catch (err) {
-        alert(`Could not create the case: ${err.message}`);
-    }
+    const { name, reference } = Object.fromEntries(new FormData(e.target));
+    attempt('Could not create the case', async () => {
+        const created = await api('/cases', 'POST', { name: name.trim(), reference: reference.trim() });
+        e.target.reset();
+        location.hash = `#/cases/${created.case_id}`;
+    });
 });
 
-let openCaseId = null;
+let openCaseId;
 
-async function openCase(id) {
+async function openCase(id, stillOpen) {
+    const [c, evidence, notes] = await Promise.all([api(`/cases/${id}`), api(`/cases/${id}/evidence`), api(`/cases/${id}/notes`)]);
+    if (!stillOpen()) return;
     openCaseId = id;
-    try {
-        const [c, evidence, notes] = await Promise.all([api(`/cases/${id}`), api(`/cases/${id}/evidence`), api(`/cases/${id}/notes`)]);
-        if (openCaseId !== id) return;
-        const deleted = c.evidence_count - evidence.length;
-        document.getElementById('caseTitle').textContent = c.name;
-        document.getElementById('caseStatus').value = c.status;
-        document.getElementById('caseEvidence').replaceChildren(
-            ...(evidence.length ? evidence.map(analysisRow) : [messageRow('No evidence yet. Open a result and choose "Add to case".')]),
-            ...(deleted > 0 ? [messageRow(`${deleted} deleted item(s) not shown`)] : []));
-        document.getElementById('caseNotes').replaceChildren(...notes.map(n => el('div', { className: 'tl-item' },
-            el('div', { className: 'tl-time', textContent: `${new Date(n.created_at).toLocaleString()} · ${n.author}` }),
-            el('div', { className: 'tl-detail', style: 'white-space:pre-wrap', textContent: n.content }))));
-        document.getElementById('caseDetail').hidden = false;
-    } catch (err) {
-        alert(`Could not open the case: ${err.message}`);
-    }
+    const closed = c.status === 'closed';
+    const deleted = c.evidence_count - evidence.length;
+    $('caseName').textContent = c.name;
+    $('caseMeta').textContent = [c.reference, `opened ${when(c.created_at)} by ${c.owner}`].filter(Boolean).join(' · ');
+    $('caseStatus').value = c.status;
+    $('caseStatus').disabled = !canEdit();
+    $('caseClosed').hidden = !closed;
+    $('noteForm').hidden = closed || !canEdit();
+    $('evidenceHead').replaceChildren(analysisHead(false));
+    $('evidenceRows').replaceChildren(
+        ...(evidence.length ? evidence.map(analysisRow(false)) : [emptyRow('No evidence yet. Open an analysis and choose "Add to case".')]),
+        ...(deleted > 0 ? [emptyRow(`${deleted} deleted ${deleted === 1 ? 'item is' : 'items are'} not shown.`)] : []));
+    $('caseNotes').replaceChildren(...(notes.length ? notes.map(n => el('li', {}, el('time', { textContent: when(n.created_at) }),
+        el('div', {}, el('p', { textContent: n.content }), el('span', { className: 'hint', textContent: n.author }))))
+        : [el('li', { className: 'muted', textContent: 'No notes yet.' })]));
 }
 
-document.getElementById('caseStatus').addEventListener('change', async e => {
-    try {
-        await api(`/cases/${openCaseId}`, { method: 'PUT', body: { status: e.target.value } });
-        loadCases();
-    } catch (err) {
-        alert(`Could not change the status: ${err.message}`);
-        openCase(openCaseId);
-    }
+$('caseStatus').addEventListener('change', async e => {
+    const status = e.target.value;
+    const sure = status !== 'closed' || await confirmFirst('Close this case?', 'Its evidence and notes are locked until it is reopened. Who closed it, and when, is added to the notes.', 'Close case');
+    if (sure) await attempt('Could not change the status', () => api(`/cases/${openCaseId}`, 'PUT', { status }));
+    route();
 });
 
-document.getElementById('noteForm').addEventListener('submit', async e => {
+$('noteForm').addEventListener('submit', e => {
     e.preventDefault();
     const input = e.target.elements.content;
     if (!input.value.trim()) return;
-    try {
-        await api(`/cases/${openCaseId}/notes`, { method: 'POST', body: { content: input.value.trim() } });
+    attempt('Could not save the note', async () => {
+        await api(`/cases/${openCaseId}/notes`, 'POST', { content: input.value.trim() });
         input.value = '';
-        openCase(openCaseId);
-    } catch (err) {
-        alert(`Could not save the note: ${err.message}`);
-    }
+        route();
+    });
 });
 
-/** The "Add to case" list on the results screen. */
-async function fillCasePicker(data) {
-    const picker = document.getElementById('casePicker');
-    picker.replaceChildren(el('option', { value: '', textContent: '📁 Add to case…' }));
-    picker.onchange = async () => {
-        const name = picker.selectedOptions[0].textContent;
-        try {
-            await api(`/cases/${picker.value}/evidence`, { method: 'POST', body: { analysis_id: data.analysis_id } });
-            picker.options[0].textContent = `✓ Added to ${name}`;
-        } catch (err) {
-            alert(`Could not add to the case: ${err.message}`);
-        }
-        picker.value = '';
-    };
-    if (!data.analysis_id) return;
-    const cases = await api('/cases').catch(() => []);
-    if (!cases.length) picker.options[0].textContent = '📁 Add to case (create one under Cases first)';
-    picker.append(...cases.map(c => el('option', { value: c.case_id, textContent: c.name })));
-}
-
-/* ═══ USERS (admins) ═══════════════════════════════════════ */
+/* ── Users (admins) ───────────────────────────────────────── */
 const ROLES = ['viewer', 'reviewer', 'examiner', 'admin'];
-const roleOptions = selected => ROLES.map(r => el('option', { value: r, textContent: r, defaultSelected: r === selected }));
-document.getElementById('userForm').elements.role.append(...roleOptions('examiner'));
+const roleOptions = selected => ROLES.map(r => el('option', { value: r, textContent: words(r), defaultSelected: r === selected }));
+$('userForm').elements.role.append(...roleOptions('examiner'));
 
-async function loadUsers() {
-    let rows;
-    try {
-        rows = (await api('/admin/users')).map(userRow);
-    } catch (err) {
-        rows = [messageRow(`Could not load the users: ${err.message}`)];
-    }
-    document.getElementById('userTbody').replaceChildren(...rows);
+async function loadUsers(_, stillOpen = () => true) {
+    const users = await api('/admin/users');
+    if (stillOpen()) $('userRows').replaceChildren(...users.map(userRow));
 }
 
 function userRow(u) {
-    const self = u.user_id === Auth.getUser()?.user_id;
+    const self = u.user_id === Auth.user.user_id;
     const path = `/admin/users/${u.user_id}`;
-    const change = async (action, url, opts) => {
-        try {
-            showTempPassword(await api(url, opts));
-        } catch (err) {
-            alert(`Could not ${action}: ${err.message}`);
-        }
-        loadUsers();
+    const change = async (what, url, method, body) => {
+        await attempt(what, async () => showTempPassword(await api(url, method, body)));
+        attempt('Could not load the users', loadUsers);
     };
     const role = el('select', { className: 'field', ariaLabel: `Role of ${u.email}`, disabled: self,
-        onchange: () => change('change the role', path, { method: 'PATCH', body: { role: role.value } }) }, ...roleOptions(u.role));
+        onchange: () => change('Could not change the role', path, 'PATCH', { role: role.value }) }, ...roleOptions(u.role));
     return el('tr', {},
-        el('td', { textContent: u.email }),
-        el('td', { textContent: u.full_name || '—' }),
-        el('td', {}, role),
-        el('td', { textContent: u.has_2fa ? 'On' : 'Off' }),
-        el('td', { textContent: u.is_active ? 'Active' : 'Disabled' }),
-        el('td', {}, ...(self ? ['You'] : [
-            el('button', { className: 'btn btn-ghost', textContent: u.is_active ? 'Disable' : 'Enable',
-                onclick: () => change('change the status', path, { method: 'PATCH', body: { is_active: !u.is_active } }) }),
-            ' ',
-            el('button', { className: 'btn btn-ghost', textContent: 'Reset sign-in', onclick: () => {
-                if (confirm(`Give ${u.email} a new password? This also turns off their two-factor sign-in and API key, and signs them out everywhere.`)) {
-                    change('reset the sign-in', `${path}/reset`, { method: 'POST' });
+        el('td', {}, el('div', { textContent: u.email }), ...(u.full_name ? [el('span', { className: 'sub', textContent: u.full_name })] : [])),
+        el('td', {}, role), cell(u.has_2fa ? 'On' : 'Off'), cell(u.is_active ? 'Active' : 'Disabled'),
+        el('td', {}, ...(self ? ['You'] : [el('div', { className: 'actions' },
+            el('button', { className: 'btn', textContent: u.is_active ? 'Disable' : 'Enable',
+                onclick: () => change('Could not change the status', path, 'PATCH', { is_active: !u.is_active }) }),
+            el('button', { className: 'btn', textContent: 'Reset sign-in', onclick: async () => {
+                if (await confirmFirst(`Reset the sign-in of ${u.email}?`, 'They get a new password. Their two-factor sign-in and API key are turned off, and they are signed out everywhere.', 'Reset sign-in')) {
+                    change('Could not reset the sign-in', `${path}/reset`, 'POST');
                 }
-            } })])));
+            } }))])));
 }
 
 function showTempPassword(user) {
-    const box = document.getElementById('tempPassword');
-    box.hidden = !user.temporary_password;
-    box.replaceChildren(`Temporary password for ${user.email}: `, el('code', { className: 'mono', textContent: user.temporary_password || '' }),
-        '. It is shown only once. Ask them to change it after signing in, by clicking their name at the top.');
+    $('tempPassword').hidden = !user.temporary_password;
+    $('tempPassword').replaceChildren(`Temporary password for ${user.email}: `, el('code', { textContent: user.temporary_password || '' }),
+        '. It is shown only once. Ask them to change it under Account after signing in.');
 }
 
-document.getElementById('userForm').addEventListener('submit', async e => {
+$('userForm').addEventListener('submit', e => {
     e.preventDefault();
-    const form = e.target;
-    try {
-        showTempPassword(await api('/admin/users', { method: 'POST', body: Object.fromEntries(new FormData(form)) }));
-        form.reset();
-        loadUsers();
-    } catch (err) {
-        alert(`Could not add the user: ${err.message}`);
-    }
+    attempt('Could not add the user', async () => {
+        showTempPassword(await api('/admin/users', 'POST', Object.fromEntries(new FormData(e.target))));
+        e.target.reset();
+        await loadUsers();
+    });
 });
 
-/* ═══ ACCOUNT ══════════════════════════════════════════════ */
+/* ── Account ──────────────────────────────────────────────── */
 let twofaStep = 'start';  // start -> confirm, or disable when it is on
 
-async function loadAccount() {
-    const status = document.getElementById('twofaStatus');
-    try {
-        showTwofa((await api('/auth/profile')).has_2fa ? 'disable' : 'start');
-    } catch (err) {
-        status.textContent = `Could not load your account: ${err.message}`;
-    }
+async function loadAccount(_, stillOpen) {
+    const profile = await api('/auth/profile');
+    if (!stillOpen()) return;
+    $('accountWho').textContent = `${profile.email} · ${words(profile.role)}`;
+    showTwofa(profile.has_2fa ? 'disable' : 'start');
 }
 
 function showTwofa(step) {
     twofaStep = step;
-    const form = document.getElementById('twofaForm');
+    const form = $('twofaForm');
     form.reset();
     form.elements.code.hidden = step === 'start';
     form.elements.code.required = step !== 'start';
-    document.getElementById('twofaSetup').hidden = step !== 'confirm';
-    document.getElementById('twofaButton').textContent = { start: 'Turn on', confirm: 'Confirm', disable: 'Turn off' }[step];
-    document.getElementById('twofaStatus').textContent = step === 'disable'
+    $('twofaSetup').hidden = step !== 'confirm';
+    $('twofaButton').textContent = { start: 'Turn on', confirm: 'Confirm', disable: 'Turn off' }[step];
+    $('twofaStatus').textContent = step === 'disable'
         ? 'On. Signing in needs your password and a code from your phone. If you lose the phone, an admin can reset it.'
         : 'Off. Turn it on so a stolen password is not enough to sign in.';
 }
 
-document.getElementById('twofaForm').addEventListener('submit', async e => {
+$('twofaForm').addEventListener('submit', e => {
     e.preventDefault();
     const body = { totp_code: e.target.elements.code.value };
-    try {
+    attempt('Two-factor sign-in was not changed', async () => {
         if (twofaStep === 'start') {
-            const setup = await api('/auth/2fa/setup', { method: 'POST' });
-            document.getElementById('twofaQr').src = `data:image/svg+xml,${encodeURIComponent(setup.qr_svg)}`;
-            document.getElementById('twofaSecret').textContent = setup.secret;
+            const setup = await api('/auth/2fa/setup', 'POST');
+            $('twofaQr').src = `data:image/svg+xml,${encodeURIComponent(setup.qr_svg)}`;
+            $('twofaSecret').textContent = setup.secret;
             showTwofa('confirm');
         } else if (twofaStep === 'confirm') {
-            await api('/auth/2fa/verify', { method: 'POST', body });
+            await api('/auth/2fa/verify', 'POST', body);
             showTwofa('disable');
         } else {
-            await api('/auth/2fa', { method: 'DELETE', body });
+            await api('/auth/2fa', 'DELETE', body);
             showTwofa('start');
         }
-    } catch (err) {
-        alert(err.message);
-    }
+    });
 });
 
-document.getElementById('passwordForm').addEventListener('submit', async e => {
+$('passwordForm').addEventListener('submit', e => {
     e.preventDefault();
-    const { current, next } = e.target.elements;
-    try {
-        const data = await api('/auth/password', { method: 'POST', body: { current_password: current.value, new_password: next.value } });
-        Auth.setToken(data.access_token);
+    const { current: now, next } = e.target.elements;
+    attempt('Password not changed', async () => {
+        Auth.save((await api('/auth/password', 'POST', { current_password: now.value, new_password: next.value })).access_token);
         e.target.reset();
-        alert('Password changed.');
+        notify('Password changed.');
+    });
+});
+
+/* ── Signing in and out ───────────────────────────────────── */
+let registering = false;
+
+function showSignIn(message = '') {
+    clearTimeout(pageTimer);
+    $('app').hidden = true;
+    $('signin').hidden = false;
+    $('authError').textContent = message;
+    document.title = 'Sign in · SecureSight';
+}
+
+function askForCode(show) {
+    const { totp_code: code } = $('authForm').elements;
+    $('codeField').hidden = !show;
+    code.required = show;
+    code.value = '';
+    if (show) code.focus();
+}
+$('authForm').elements.email.addEventListener('input', () => askForCode(false));  // another account may not use it
+
+$('authSwitch').addEventListener('click', () => {
+    registering = !registering;
+    const title = registering ? 'Create an account' : 'Sign in';
+    $('authTitle').textContent = $('authSubmit').textContent = title;
+    $('authSwitch').textContent = registering ? 'I already have an account' : 'Create an account';
+    $('nameField').hidden = $('passwordHint').hidden = !registering;
+    $('authForm').elements.password.autocomplete = registering ? 'new-password' : 'current-password';
+    $('authError').textContent = '';
+    askForCode(false);
+});
+
+$('authForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const { email, password, full_name, totp_code } = Object.fromEntries(new FormData(e.target));
+    const withCode = !$('codeField').hidden;
+    const path = registering ? '/auth/register' : withCode ? '/auth/login/2fa' : '/auth/login';
+    $('authError').textContent = '';
+    $('authSubmit').disabled = true;
+    try {
+        const res = await fetch(API + path, { method: 'POST', ...json({ email: email.trim(), password, ...(registering && { full_name: full_name.trim() }), ...(withCode && { totp_code }) }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(errorText(data, res));
+        if (data.requires_2fa) return askForCode(true);
+        Auth.save(data.access_token, { email: data.email, role: data.role, user_id: data.user_id });
+        location.reload();  // the page may still hold results of whoever was signed in before
     } catch (err) {
-        alert(`Password not changed: ${err.message}`);
+        $('authError').textContent = err.message;
+    } finally {
+        $('authSubmit').disabled = false;
     }
 });
 
-/* ═══ UTILITIES ════════════════════════════════════════════ */
-function verdictColor(v) {
-    return {
-        AUTHENTIC: '#10b981', LIKELY_AUTHENTIC: '#84cc16', SUSPICIOUS: '#f59e0b',
-        LIKELY_FAKE: '#f97316', CONFIRMED_FAKE: '#f43f5e'
-    }[v] || '#64748b';
+$('signOut').addEventListener('click', async () => {
+    await fetch(`${API}/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${Auth.token}` } }).catch(() => {});
+    Auth.clear();
+    location.hash = '';
+    location.reload();  // leave nothing of this user in the page
+});
+
+/* ── Start ────────────────────────────────────────────────── */
+function showUser() {
+    $('accountLink').textContent = Auth.user.email || 'Account';
+    $('usersNav').hidden = Auth.user.role !== 'admin';
 }
 
-function scoreGradient(s) {
-    if (s < 0.2) return '#10b981';
-    if (s < 0.4) return '#84cc16';
-    if (s < 0.6) return '#f59e0b';
-    if (s < 0.8) return '#f97316';
-    return '#f43f5e';
+async function start() {
+    if (!Auth.token) return showSignIn();
+    $('app').hidden = false;
+    // An admin may have changed the role since the last visit
+    await api('/auth/profile').then(p => Auth.save(null, p)).catch(() => {});
+    if (!Auth.token) return;
+    showUser();
+    window.addEventListener('hashchange', route);
+    route();
 }
-
-/* ═══ INIT ═════════════════════════════════════════════════ */
-updateAuthUI();
-if (Auth.isLoggedIn()) {
-    loadHistory();
-    api('/auth/profile').then(p => { Auth.setUser(p); updateAuthUI(); }).catch(() => {});  // an admin may have changed the role
-} else {
-    showAuthModal();
-}
+start();

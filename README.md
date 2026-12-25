@@ -31,7 +31,7 @@
 ## ✨ What it does
 
 - **Checks photos and videos** with 11 detectors for a photo and up to 14 for a video, and gives one score from 0 to 100.
-- **Shows its evidence:** the score of every detector, which ones could not run, the face that looked swapped, and maps of possible edits.
+- **Shows its evidence:** the reasons for the verdict in plain words, the score of every detector, which ones could not run, the face that looked swapped, and maps of possible edits.
 - **Writes a PDF report** with SHA-256 and SHA-512 hashes and a log of who handled the file and when.
 - **Organises the work:** cases with evidence, notes and a status, a searchable history, and several uploads at once.
 - **Manages people:** four roles, two-factor sign-in, and an admin screen for users.
@@ -220,8 +220,10 @@ Set these in `.env`. [`.env.example`](.env.example) explains all of them.
 |------|--------|
 | `admin` | Everything: users, all analyses, statistics |
 | `examiner` | Upload, analyse and manage their own cases |
-| `reviewer` | See all analyses |
+| `reviewer` | Read everyone's analyses and cases, and change nothing |
 | `viewer` | See their own analyses |
+
+A closed case is locked: nothing can be added to it, and its evidence cannot be deleted, until it is reopened. The notes show who closed or reopened it.
 
 People who register themselves become an `examiner`. Admins add people and change roles under **Users**.
 

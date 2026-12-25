@@ -3,457 +3,237 @@
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="icon" type="image/png" href="/favicon.png">`n    <meta name="description"
-        content="SecureSight — Forensic-grade deepfake detection with 13 AI pipelines, chain of custody, and PDF reporting for cyber labs.">
-    <title>SecureSight — Forensic Deepfake Detection</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="Check photos and videos for AI generation, face swaps and edits, and keep a record of the evidence.">
+    <title>SecureSight</title>
+    <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
     <link rel="stylesheet" href="css/styles.css">
-    <link rel="icon"
-        href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🛡️</text></svg>">
 </head>
 
 <body>
+    <div id="notices" class="notices"></div>
 
-    <!-- ═══ AUTH OVERLAY ═══ -->
-    <div class="auth-overlay" id="authOverlay">
-        <div class="auth-card">
-            <div class="auth-logo">
-                <div class="logo-mark"></div>
-                <div class="logo-text">Secure<span>Sight</span></div>
-            </div>
-            <div class="auth-tabs">
-                <button class="auth-tab active" data-mode="login">Sign In</button>
-                <button class="auth-tab" data-mode="register">Register</button>
-            </div>
-            <h2 class="auth-title" id="authTitle">Welcome Back</h2>
-            <form id="authForm" data-mode="login">
-                <div class="auth-field" id="nameField" style="display:none">
-                    <label>Full Name</label>
-                    <input type="text" id="authName" placeholder="Your name" autocomplete="name">
-                </div>
-                <div class="auth-field">
-                    <label>Email</label>
-                    <input type="email" id="authEmail" placeholder="you@organization.com" required autocomplete="email">
-                </div>
-                <div class="auth-field">
-                    <label>Password</label>
-                    <input type="password" id="authPassword" placeholder="Min 8 characters" required minlength="8" autocomplete="current-password">
-                </div>
-                <div class="auth-field" id="codeField" hidden>
-                    <label for="authCode">Code from your authenticator app</label>
-                    <input type="text" id="authCode" placeholder="6 digits" inputmode="numeric" maxlength="6" autocomplete="one-time-code">
-                </div>
-                <div class="auth-error" id="authError" role="alert"></div>
-                <button type="submit" class="btn btn-accent btn-block" id="authSubmit">Sign In</button>
-            </form>
-        </div>
-    </div>
-
-    <!-- 3D Background -->
-    <div id="scene-container"></div>
-    <div class="scene-overlay"></div>
-    <div class="noise-layer"></div>
-
-    <!-- ═══ HEADER ═══ -->
-    <header class="header" id="appHeader">
-        <div class="logo">
-            <div class="logo-mark"></div>
-            <div class="logo-text">Secure<span>Sight</span></div>
-        </div>
-        <nav class="nav" id="mainNav">
-            <button class="nav-item active" data-view="upload">Upload</button>
-            <button class="nav-item" data-view="results">Results</button>
-            <button class="nav-item" data-view="forensic">Forensics</button>
-            <button class="nav-item" data-view="history">History</button>
-            <button class="nav-item" data-view="cases">Cases</button>
-            <button class="nav-item" data-view="users" id="usersNav" hidden>Users</button>
-        </nav>
-        <div class="header-actions">
-            <div class="status-indicator">
-                <div class="status-dot-live"></div>
-                System Online
-            </div>
-            <button class="user-info" id="userInfo" title="Your account" style="display:none"></button>
-            <button class="btn-auth" id="loginBtn">→ Login</button>
-        </div>
-    </header>
-
-    <!-- ═══ MAIN ═══ -->
-    <main class="main">
-        <div class="container">
-
-            <!-- ═══ UPLOAD VIEW ═══ -->
-            <section id="v-upload" class="view active">
-                <div class="hero">
-                    <div class="hero-eyebrow">
-                        <div class="dot"></div>
-                        Forensic Analysis Platform
-                    </div>
-                    <h1>
-                        Detect deepfakes with<br>
-                        <span class="gradient">forensic precision</span>
-                    </h1>
-                    <p class="hero-sub">
-                        15-pipeline detection engine with chain of custody tracking,
-                        explainable AI heatmaps, and PDF reporting.
-                        Built for cyber forensics laboratories.
-                    </p>
-                </div>
-
-                <!-- Upload Box -->
-                <div class="upload-area">
-                    <div class="upload-box" id="uploadBox">
-                        <input type="file" id="fileInput" accept="image/*,video/*" multiple>
-                        <div class="upload-visual">
-                            <div class="upload-ring">
-                                <svg viewBox="0 0 24 24">
-                                    <path d="M12 5v14M5 12l7-7 7 7" />
-                                </svg>
-                            </div>
-                        </div>
-                        <div class="upload-title">Drop media files or click to browse</div>
-                        <div class="upload-hint">Images and videos up to 500 MB each</div>
-                        <div class="upload-formats">
-                            <span class="format-tag">JPEG</span>
-                            <span class="format-tag">PNG</span>
-                            <span class="format-tag">WebP</span>
-                            <span class="format-tag">MP4</span>
-                            <span class="format-tag">AVI</span>
-                            <span class="format-tag">MOV</span>
-                            <span class="format-tag">MKV</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Progress Card -->
-                <div class="progress-wrap" id="progressWrap">
-                    <div class="progress-card">
-                        <div class="progress-header">
-                            <span class="progress-label" id="progressLabel">Analyzing media...</span>
-                            <span class="progress-pct" id="progressPct">0%</span>
-                        </div>
-                        <div class="progress-track">
-                            <div class="progress-fill" id="progressFill"></div>
-                        </div>
-                        <div class="progress-steps">
-                            <div class="progress-step" data-step="preprocess">Preprocessing</div>
-                            <div class="progress-step" data-step="detect">AI Detection</div>
-                            <div class="progress-step" data-step="forensic">Forensics</div>
-                            <div class="progress-step" data-step="report">Report</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Feature Cards -->
-                <div class="features">
-                    <div class="feature-card">
-                        <div class="feature-icon teal">🧠</div>
-                        <div class="feature-value">15</div>
-                        <div class="feature-label">Detection Pipelines</div>
-                    </div>
-                    <div class="feature-card">
-                        <div class="feature-icon purple">🔬</div>
-                        <div class="feature-value">4</div>
-                        <div class="feature-label">Analysis Tiers</div>
-                    </div>
-                    <div class="feature-card">
-                        <div class="feature-icon blue">📋</div>
-                        <div class="feature-value">Custody</div>
-                        <div class="feature-label">Every Action Logged</div>
-                    </div>
-                    <div class="feature-card">
-                        <div class="feature-icon amber">🔗</div>
-                        <div class="feature-value">SHA</div>
-                        <div class="feature-label">256/512 Integrity</div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- ═══ RESULTS VIEW ═══ -->
-            <section id="v-results" class="view">
-                <div class="results-layout">
-                    <!-- Sidebar -->
-                    <div class="gap-row">
-                        <div class="card verdict-card">
-                            <div class="card-head">
-                                <div class="card-title">
-                                    <div class="icon">⚡</div> Analysis Verdict
-                                </div>
-                            </div>
-                            <div class="gauge-container">
-                                <svg viewBox="0 0 200 200">
-                                    <circle class="gauge-track" cx="100" cy="100" r="90" />
-                                    <circle class="gauge-value" id="gaugeArc" cx="100" cy="100" r="90" />
-                                </svg>
-                                <div class="gauge-center">
-                                    <div class="gauge-number" id="gaugeNum">—</div>
-                                    <div class="gauge-caption">0 real · 100 fake</div>
-                                </div>
-                            </div>
-                            <div id="verdictPill" class="verdict-pill">—</div>
-                            <div id="resultNotes" class="result-notes"></div>
-                            <span id="cachedBadge" style="display:none;align-items:center;gap:6px;margin-top:8px;padding:4px 12px;border-radius:20px;background:rgba(99,102,241,0.15);border:1px solid rgba(99,102,241,0.4);color:#a5b4fc;font-size:0.78rem;font-weight:600;letter-spacing:0.03em;">
-                                ⚡ Same file analysed before: earlier result shown
-                            </span>
-                        </div>
-
-                        <div class="card">
-                            <div class="card-head">
-                                <div class="card-title">
-                                    <div class="icon">🔒</div> Evidence Integrity
-                                </div>
-                            </div>
-                            <div class="evidence-row"><span class="evidence-key">Evidence ID</span><span
-                                    class="evidence-val" id="eid">—</span></div>
-                            <div class="evidence-row"><span class="evidence-key">SHA-256</span><span
-                                    class="evidence-val text-accent" id="ehash">—</span></div>
-                            <div class="evidence-row"><span class="evidence-key">Filename</span><span
-                                    class="evidence-val" id="efname">—</span></div>
-                        </div>
-
-                        <div class="gap-row">
-                            <button class="btn btn-accent btn-block" id="btnReport">📄 Download PDF Report</button>
-                            <button class="btn btn-ghost btn-block" id="btnCustody">🔗 View Chain of Custody</button>
-                            <select class="field" id="casePicker" aria-label="Add this result to a case">
-                                <option value="">📁 Add to case…</option>
-                            </select>
-                            <button class="btn btn-ghost btn-block btn-danger" id="btnDelete">🗑️ Delete Analysis</button>
-                        </div>
-                    </div>
-
-                    <!-- Main Content -->
-                    <div>
-                        <div class="card">
-                            <div class="card-head">
-                                <div class="card-title">
-                                    <div class="icon">📊</div> Detection Pipeline Results
-                                </div>
-                            </div>
-                            <div class="pipeline-list" id="pipelineList"></div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- ═══ FORENSIC VIEW ═══ -->
-            <section id="v-forensic" class="view">
-                <div style="padding:2.5rem 0;" class="gap-row">
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">🔬</div> Forensic Evidence Viewer
-                            </div>
-                        </div>
-                        <div class="forensic-header" id="fTabs">
-                            <button class="ftab active" data-tab="original">Original</button>
-                            <button class="ftab" data-tab="flagged_face">Flagged Face</button>
-                            <button class="ftab" data-tab="ela">ELA Map</button>
-                            <button class="ftab" data-tab="copy_move">Copy-Move</button>
-                        </div>
-                        <div class="viewer" id="viewer">
-                            <div class="viewer-placeholder">Upload a file to see forensic analysis</div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">📷</div> EXIF Metadata Analysis
-                            </div>
-                        </div>
-                        <div class="exif-list" id="exifList">
-                            <div style="grid-column:1/-1; text-align:center; color:var(--text-500); padding:1.5rem">No
-                                metadata available yet</div>
-                        </div>
-                    </div>
-
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">🔗</div> Chain of Custody
-                            </div>
-                        </div>
-                        <div class="timeline" id="custodyTl">
-                            <div style="color:var(--text-500); padding:1rem">No custody data available</div>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- ═══ HISTORY VIEW ═══ -->
-            <section id="v-history" class="view">
-                <div style="padding:2.5rem 0;">
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">📜</div> Analysis History
-                            </div>
-                        </div>
-                        <div class="toolbar">
-                            <input class="field" type="search" id="historySearch" placeholder="Search filename or evidence ID" aria-label="Search history">
-                            <select class="field" id="historyVerdict" aria-label="Filter by verdict">
-                                <option value="">All verdicts</option>
-                                <option value="CONFIRMED_FAKE">Confirmed fake</option>
-                                <option value="LIKELY_FAKE">Likely fake</option>
-                                <option value="SUSPICIOUS">Suspicious</option>
-                                <option value="LIKELY_AUTHENTIC">Likely authentic</option>
-                                <option value="AUTHENTIC">Authentic</option>
-                            </select>
-                        </div>
-                        <div class="table-wrap">
-                            <table class="data-table">
-                                <thead>
-                                    <tr>
-                                        <th>Evidence ID</th>
-                                        <th>Filename</th>
-                                        <th>Type</th>
-                                        <th>Score</th>
-                                        <th>Verdict</th>
-                                        <th>Status</th>
-                                        <th>Date</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="historyTbody">
-                                    <tr>
-                                        <td colspan="7" class="table-empty">No analyses recorded</td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
-                        <div class="toolbar">
-                            <button class="btn btn-ghost" id="historyPrev" disabled>← Newer</button>
-                            <span class="text-muted" id="historyInfo" aria-live="polite"></span>
-                            <button class="btn btn-ghost" id="historyNext" disabled>Older →</button>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- ═══ CASES VIEW ═══ -->
-            <section id="v-cases" class="view">
-                <div style="padding:2.5rem 0;" class="gap-row">
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">📁</div> Cases
-                            </div>
-                        </div>
-                        <form class="toolbar" id="caseForm">
-                            <input class="field" name="name" placeholder="New case name" aria-label="New case name" required maxlength="255">
-                            <input class="field" name="reference" placeholder="Reference (optional)" aria-label="Reference" maxlength="100">
-                            <button class="btn btn-accent">Create case</button>
-                        </form>
-                        <div class="table-wrap">
-                            <table class="data-table">
-                                <thead>
-                                    <tr><th>Name</th><th>Reference</th><th>Status</th><th>Evidence</th><th>Created</th></tr>
-                                </thead>
-                                <tbody id="caseTbody"></tbody>
-                            </table>
-                        </div>
-                    </div>
-
-                    <div class="card" id="caseDetail" hidden>
-                        <div class="card-head">
-                            <div class="card-title" id="caseTitle"></div>
-                            <select class="field" id="caseStatus" aria-label="Case status">
-                                <option value="open">Open</option>
-                                <option value="in_progress">In progress</option>
-                                <option value="review">Review</option>
-                                <option value="closed">Closed</option>
-                            </select>
-                        </div>
-                        <div class="table-wrap">
-                            <table class="data-table">
-                                <thead>
-                                    <tr><th>Evidence ID</th><th>Filename</th><th>Type</th><th>Score</th><th>Verdict</th><th>Status</th><th>Date</th></tr>
-                                </thead>
-                                <tbody id="caseEvidence"></tbody>
-                            </table>
-                        </div>
-                        <form class="toolbar" id="noteForm">
-                            <input class="field" name="content" placeholder="Add a note" aria-label="Add a note" required>
-                            <button class="btn btn-ghost">Save note</button>
-                        </form>
-                        <div class="timeline" id="caseNotes"></div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- ═══ USERS VIEW (admins) ═══ -->
-            <section id="v-users" class="view">
-                <div style="padding:2.5rem 0;">
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">👥</div> Users
-                            </div>
-                        </div>
-                        <form class="toolbar" id="userForm">
-                            <input class="field" type="email" name="email" placeholder="Email" aria-label="Email" required maxlength="255">
-                            <input class="field" name="full_name" placeholder="Name (optional)" aria-label="Name" maxlength="255">
-                            <select class="field" name="role" aria-label="Role"></select>
-                            <button class="btn btn-accent">Add user</button>
-                        </form>
-                        <div class="result-notes" id="tempPassword" role="status" hidden></div>
-                        <div class="table-wrap">
-                            <table class="data-table">
-                                <thead>
-                                    <tr><th>Email</th><th>Name</th><th>Role</th><th>Two-factor</th><th>Status</th><th></th></tr>
-                                </thead>
-                                <tbody id="userTbody"></tbody>
-                            </table>
-                        </div>
-                        <div class="result-notes">
-                            <p>Examiners upload files and manage their own cases. Reviewers read everyone's work. Viewers read only their own. Admins can do everything.</p>
-                            <p>Users are never deleted, because the chain of custody refers to them. Disable them instead.</p>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            <!-- ═══ ACCOUNT VIEW ═══ -->
-            <section id="v-account" class="view">
-                <div style="padding:2.5rem 0;" class="gap-row">
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">🔐</div> Two-factor sign-in
-                            </div>
-                        </div>
-                        <p id="twofaStatus"></p>
-                        <div id="twofaSetup" hidden>
-                            <p>Scan this with an authenticator app, then enter the 6-digit code it shows.</p>
-                            <img class="qr" id="twofaQr" alt="QR code for your authenticator app">
-                            <p>Cannot scan it? Type this key into the app: <code class="mono" id="twofaSecret"></code></p>
-                        </div>
-                        <form class="toolbar" id="twofaForm">
-                            <input class="field" name="code" placeholder="6-digit code" aria-label="6-digit code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
-                            <button class="btn btn-ghost" id="twofaButton"></button>
-                        </form>
-                    </div>
-                    <div class="card">
-                        <div class="card-head">
-                            <div class="card-title">
-                                <div class="icon">🔑</div> Change password
-                            </div>
-                        </div>
-                        <form class="toolbar" id="passwordForm">
-                            <input class="field" type="password" name="current" placeholder="Current password" aria-label="Current password" required autocomplete="current-password">
-                            <input class="field" type="password" name="next" placeholder="New password" aria-label="New password" required minlength="8" autocomplete="new-password">
-                            <button class="btn btn-ghost">Change password</button>
-                        </form>
-                        <p class="result-notes">At least 8 characters, with an uppercase letter, a lowercase letter, a digit and a special character. You are signed out on every other device.</p>
-                    </div>
-                </div>
-            </section>
-
-        </div>
+    <!-- Sign in -->
+    <main id="signin" class="signin" hidden>
+        <form id="authForm" class="signin-form">
+            <div class="brand"><img src="assets/mark.svg" alt="" width="28" height="28">SecureSight</div>
+            <h1 id="authTitle">Sign in</h1>
+            <label id="nameField" hidden>Name<input class="field" name="full_name" autocomplete="name" maxlength="255"></label>
+            <label>Email<input class="field" type="email" name="email" required autocomplete="email"></label>
+            <label>Password<input class="field" type="password" name="password" required minlength="8" autocomplete="current-password"></label>
+            <p class="hint" id="passwordHint" hidden>At least 8 characters, with an uppercase letter, a lowercase letter, a digit and a special character.</p>
+            <label id="codeField" hidden>Code from your authenticator app<input class="field" name="totp_code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code"></label>
+            <p class="form-error" id="authError" role="alert"></p>
+            <button class="btn primary" id="authSubmit">Sign in</button>
+            <button class="btn quiet" type="button" id="authSwitch">Create an account</button>
+        </form>
     </main>
 
-    <!-- Three.js for 3D background -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-    <script src="js/scene.js"></script>
+    <div id="app" hidden>
+        <header class="topbar">
+            <a class="brand" href="#/"><img src="assets/mark.svg" alt="" width="24" height="24">SecureSight</a>
+            <nav aria-label="Main">
+                <a href="#/" data-nav="list">Analyses</a>
+                <a href="#/cases" data-nav="cases">Cases</a>
+                <a href="#/users" data-nav="users" id="usersNav" hidden>Users</a>
+            </nav>
+            <div class="topbar-end">
+                <a href="#/account" data-nav="account" id="accountLink">Account</a>
+                <button class="btn quiet" id="signOut">Sign out</button>
+            </div>
+        </header>
+
+        <main class="page">
+
+            <!-- Analyses -->
+            <section id="v-list" hidden>
+                <h1 tabindex="-1">Analyses</h1>
+                <label class="drop" id="drop">
+                    <input type="file" id="fileInput" class="sr-only" multiple accept="image/jpeg,image/png,image/webp,image/bmp,image/tiff,video/mp4,video/quicktime,video/webm,.avi,.mkv">
+                    <span class="btn primary" id="dropButton">Choose files</span>
+                    <span id="dropText" role="status">or drop photos and videos here, up to 500 MB each</span>
+                </label>
+                <div class="toolbar">
+                    <input class="field grow" type="search" id="listSearch" placeholder="Search by file name or evidence ID" aria-label="Search analyses">
+                    <select class="field" id="listVerdict" aria-label="Verdict">
+                        <option value="">All verdicts</option>
+                        <option value="CONFIRMED_FAKE">Confirmed fake</option>
+                        <option value="LIKELY_FAKE">Likely fake</option>
+                        <option value="SUSPICIOUS">Suspicious</option>
+                        <option value="LIKELY_AUTHENTIC">Likely authentic</option>
+                        <option value="AUTHENTIC">Authentic</option>
+                    </select>
+                    <select class="field" id="listScope" aria-label="Whose analyses" hidden>
+                        <option value="everyone">Everyone's</option>
+                        <option value="mine">Mine</option>
+                    </select>
+                </div>
+                <table class="table">
+                    <thead id="listHead"></thead>
+                    <tbody id="listRows"></tbody>
+                </table>
+                <div class="pager" id="listPager" hidden>
+                    <button class="btn" id="listPrev">Newer</button>
+                    <span id="listInfo" class="muted" aria-live="polite"></span>
+                    <button class="btn" id="listNext">Older</button>
+                </div>
+            </section>
+
+            <!-- One analysis -->
+            <section id="v-analysis" hidden>
+                <a class="back" href="#/">All analyses</a>
+                <div class="page-head">
+                    <div class="grow">
+                        <h1 tabindex="-1" id="aName"></h1>
+                        <p class="muted" id="aMeta"></p>
+                    </div>
+                    <div class="actions" id="aActions">
+                        <select class="field" id="casePicker" aria-label="Add to case"></select>
+                        <button class="btn danger" id="aDelete">Delete</button>
+                        <button class="btn primary" id="aReport">Download report</button>
+                    </div>
+                </div>
+
+                <div class="review">
+                    <div class="evidence">
+                        <div class="tabs" id="viewTabs" role="group" aria-label="What to show"></div>
+                        <div class="viewer" id="viewer"></div>
+                        <p class="hint" id="viewHint"></p>
+                    </div>
+                    <div class="finding" id="finding" aria-live="polite"></div>
+                </div>
+
+                <div class="split">
+                    <section>
+                        <h2>Chain of custody</h2>
+                        <ol class="log" id="custody"></ol>
+                    </section>
+                    <section>
+                        <h2>File fingerprint</h2>
+                        <p class="hint">The same file always gives the same SHA-256. If one bit changes, so does this.</p>
+                        <div class="hash"><code id="aHash"></code><button class="btn" id="copyHash">Copy</button></div>
+                        <h2>Metadata in the file</h2>
+                        <div id="exif"></div>
+                    </section>
+                </div>
+            </section>
+
+            <!-- Cases -->
+            <section id="v-cases" hidden>
+                <h1 tabindex="-1">Cases</h1>
+                <form class="toolbar" id="caseForm">
+                    <input class="field grow" name="name" placeholder="New case name" aria-label="New case name" required maxlength="255">
+                    <input class="field" name="reference" placeholder="Reference (optional)" aria-label="Reference" maxlength="100">
+                    <button class="btn primary">Create case</button>
+                </form>
+                <table class="table">
+                    <thead id="caseHead"></thead>
+                    <tbody id="caseRows"></tbody>
+                </table>
+            </section>
+
+            <!-- One case -->
+            <section id="v-case" hidden>
+                <a class="back" href="#/cases">All cases</a>
+                <div class="page-head">
+                    <div class="grow">
+                        <h1 tabindex="-1" id="caseName"></h1>
+                        <p class="muted" id="caseMeta"></p>
+                    </div>
+                    <label class="inline">Status
+                        <select class="field" id="caseStatus">
+                            <option value="open">Open</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="review">In review</option>
+                            <option value="closed">Closed</option>
+                        </select>
+                    </label>
+                </div>
+                <p class="banner" id="caseClosed" hidden>This case is closed. Its evidence and notes are locked until it is reopened.</p>
+                <h2>Evidence</h2>
+                <table class="table">
+                    <thead id="evidenceHead"></thead>
+                    <tbody id="evidenceRows"></tbody>
+                </table>
+                <h2>Notes</h2>
+                <ol class="log" id="caseNotes"></ol>
+                <form class="toolbar" id="noteForm">
+                    <textarea class="field grow" name="content" rows="2" placeholder="Add a note" aria-label="Add a note" required></textarea>
+                    <button class="btn">Save note</button>
+                </form>
+            </section>
+
+            <!-- Users (admins) -->
+            <section id="v-users" hidden>
+                <h1 tabindex="-1">Users</h1>
+                <form class="toolbar" id="userForm">
+                    <input class="field grow" type="email" name="email" placeholder="Email" aria-label="Email" required maxlength="255">
+                    <input class="field" name="full_name" placeholder="Name (optional)" aria-label="Name" maxlength="255">
+                    <select class="field" name="role" aria-label="Role"></select>
+                    <button class="btn primary">Add user</button>
+                </form>
+                <p class="banner" id="tempPassword" role="status" hidden></p>
+                <div class="scroll">
+                    <table class="table">
+                        <thead>
+                            <tr><th>User</th><th>Role</th><th>Two-factor</th><th>Status</th><th><span class="sr-only">Actions</span></th></tr>
+                        </thead>
+                        <tbody id="userRows"></tbody>
+                    </table>
+                </div>
+                <dl class="facts">
+                    <dt>Viewer</dt><dd>Sees only their own work.</dd>
+                    <dt>Reviewer</dt><dd>Reads everyone's analyses and cases, and changes nothing.</dd>
+                    <dt>Examiner</dt><dd>Uploads files and manages their own cases.</dd>
+                    <dt>Admin</dt><dd>Can do everything, including managing users.</dd>
+                </dl>
+                <p class="hint">Users cannot be deleted, because the chain of custody refers to them. Disable them instead.</p>
+            </section>
+
+            <!-- Account -->
+            <section id="v-account" class="narrow" hidden>
+                <h1 tabindex="-1">Account</h1>
+                <p class="muted" id="accountWho"></p>
+                <h2>Two-factor sign-in</h2>
+                <p id="twofaStatus"></p>
+                <div id="twofaSetup" hidden>
+                    <p>Scan this with an authenticator app, then enter the 6-digit code it shows.</p>
+                    <img class="qr" id="twofaQr" alt="QR code for your authenticator app">
+                    <p>Cannot scan it? Type this key into the app: <code id="twofaSecret"></code></p>
+                </div>
+                <form class="toolbar" id="twofaForm">
+                    <input class="field" name="code" placeholder="6-digit code" aria-label="6-digit code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code">
+                    <button class="btn" id="twofaButton"></button>
+                </form>
+                <h2>Password</h2>
+                <form class="stack" id="passwordForm">
+                    <label>Current password<input class="field" type="password" name="current" required autocomplete="current-password"></label>
+                    <label>New password<input class="field" type="password" name="next" required minlength="8" autocomplete="new-password"></label>
+                    <p class="hint">At least 8 characters, with an uppercase letter, a lowercase letter, a digit and a special character. You are signed out on every other device.</p>
+                    <button class="btn">Change password</button>
+                </form>
+            </section>
+
+            <section id="v-error" hidden>
+                <h1 tabindex="-1">This page could not be opened</h1>
+                <p id="pageError"></p>
+                <p><a href="#/">Go to all analyses</a></p>
+            </section>
+        </main>
+    </div>
+
+    <dialog id="confirm" aria-labelledby="confirmTitle">
+        <form method="dialog">
+            <h2 id="confirmTitle"></h2>
+            <p id="confirmText"></p>
+            <div class="actions">
+                <button class="btn" value="">Cancel</button>
+                <button class="btn danger" value="yes" id="confirmYes"></button>
+            </div>
+        </form>
+    </dialog>
+
     <script src="js/app.js"></script>
 </body>
 

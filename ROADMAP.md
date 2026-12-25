@@ -35,6 +35,13 @@ New
 - [x] Delete an analysis from the results screen
 - [x] The results screen says which detectors could not run, and that a low score is no proof
 
+Redesigned
+- [x] One page per analysis with the evidence, the verdict and the reasons for it side by side; light, dark and phone
+- [x] Pages have their own address, so Back, refresh and links work. An upload carries on when the page is closed
+- [x] No fonts or scripts from other websites, so it also works on a closed network
+- [x] Reviewers can find everyone's work, and a closed case is locked
+- [ ] The examiner records their own conclusion next to the app's verdict, and signs it off in the report
+
 **Gate:** two or three real users finish an investigation, from upload to case, without help.
 
 ## Phase 3: Safe to give to users

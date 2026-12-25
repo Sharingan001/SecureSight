@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from app.db.models import (
     User, Case, CaseEvidence, CaseNote, CaseAssignment,
@@ -106,10 +107,13 @@ async def delete_analysis(db: AsyncSession, analysis: Analysis) -> None:
 
 
 async def get_user_analyses(
-    db: AsyncSession, user_id: int, page: int = 1, per_page: int = 20, search: str = "", verdict: str | None = None
+    db: AsyncSession, user_id: int | None, page: int = 1, per_page: int = 20, search: str = "", verdict: str | None = None
 ):
+    """One user's analyses, or everyone's when user_id is None."""
     offset = (page - 1) * per_page
-    visible = [Analysis.user_id == user_id, Analysis.status != "deleted"]
+    visible = [Analysis.status != "deleted"]
+    if user_id is not None:
+        visible.append(Analysis.user_id == user_id)
     if search:
         visible.append(or_(Analysis.filename.icontains(search, autoescape=True),
                            Analysis.evidence_id.icontains(search, autoescape=True)))
@@ -118,7 +122,7 @@ async def get_user_analyses(
     count_q = select(func.count()).select_from(Analysis).where(*visible)
     total = (await db.execute(count_q)).scalar() or 0
 
-    items_q = (select(Analysis).where(*visible)
+    items_q = (select(Analysis).options(joinedload(Analysis.user)).where(*visible)
                .order_by(Analysis.created_at.desc()).offset(offset).limit(per_page))
     items = (await db.execute(items_q)).scalars().all()
 
@@ -173,12 +177,10 @@ async def get_user_cases(db: AsyncSession, user_id: int) -> list[Case]:
     return list(result.scalars().all())
 
 
-async def get_all_cases(db: AsyncSession, page: int = 1, per_page: int = 50) -> list[Case]:
-    """Admin-only: fetch all cases across all users, paginated."""
-    offset = (page - 1) * per_page
-    result = await db.execute(
-        select(Case).order_by(Case.created_at.desc()).offset(offset).limit(per_page)
-    )
+async def get_all_cases(db: AsyncSession) -> list[Case]:
+    """Every user's cases, for reviewers and admins."""
+    # shortcut: no paging, like get_user_cases; add it when a team passes a few hundred cases
+    result = await db.execute(select(Case).order_by(Case.created_at.desc()))
     return list(result.scalars().all())
 
 
@@ -186,9 +188,18 @@ async def get_case_analyses(db: AsyncSession, case_id: int) -> list[Analysis]:
     """The analyses linked to a case, without deleted ones."""
     linked = select(CaseEvidence.analysis_id).where(CaseEvidence.case_id == case_id)
     result = await db.execute(
-        select(Analysis).where(Analysis.id.in_(linked), Analysis.status != "deleted").order_by(Analysis.created_at.desc())
+        select(Analysis).options(joinedload(Analysis.user))
+        .where(Analysis.id.in_(linked), Analysis.status != "deleted").order_by(Analysis.created_at.desc())
     )
     return list(result.scalars().all())
+
+
+async def closed_case_with(db: AsyncSession, analysis_id: int) -> Optional[Case]:
+    """A closed case that holds this analysis, if there is one."""
+    result = await db.execute(
+        select(Case).join(CaseEvidence).where(CaseEvidence.analysis_id == analysis_id, Case.status == "closed")
+    )
+    return result.scalars().first()
 
 
 async def add_evidence_to_case(db: AsyncSession, case_id: int, analysis_id: int, user_id: int) -> CaseEvidence:

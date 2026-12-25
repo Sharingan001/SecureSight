@@ -82,7 +82,7 @@ def _classify_exception_for_retry(exc: Exception, retry_count: int) -> tuple[boo
         return False, 0
 
     # CUDA Out of Memory — GPU is under pressure, back off then retry
-    if "OutOfMemoryError" in exc_type_name or "CUDA out of memory" in str(exc):
+    if "OutOfMemoryError" in exc_type_name or ("CUDA" in str(exc) and "out of memory" in str(exc)):
         return True, 60  # Fixed 60s for GPU to recover
 
     # DB / network connection errors — exponential backoff

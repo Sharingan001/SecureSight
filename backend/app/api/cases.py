@@ -11,15 +11,36 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.db import crud
-from app.db.models import User
+from app.db.models import Case, User
 from app.deps import get_current_active_user, require_min_role
 from app.schemas import (
     AnalysisSummary,
     CaseCreate, CaseUpdate, CaseResponse,
-    CaseNoteCreate, CaseNoteResponse,
+    CaseNoteCreate, CaseNoteResponse, CaseStatus,
 )
 
 router = APIRouter(prefix="/api/v1/cases", tags=["cases"])
+
+
+def _case_response(case: Case) -> CaseResponse:
+    return CaseResponse(
+        case_id=case.uid,
+        name=case.name,
+        reference=case.reference,
+        description=case.description,
+        status=case.status,
+        priority=case.priority,
+        classification=case.classification,
+        evidence_count=len(case.evidence),
+        created_at=case.created_at,
+        owner=case.creator.email,
+    )
+
+
+def _refuse_if_closed(case: Case) -> None:
+    """A closed case is a finished record: nothing may be added until someone reopens it."""
+    if case.status == CaseStatus.CLOSED.value:
+        raise HTTPException(409, "This case is closed. Reopen it first.")
 
 
 # ── List cases ─────────────────────────────────────────────────────────
@@ -29,27 +50,13 @@ async def list_cases(
     db: AsyncSession = Depends(get_db, scope="function"),
     current_user: User = Depends(require_min_role("viewer")),
 ):
-    """List all cases for the current user (or all cases for admin)."""
-    if current_user.role == "admin":
-        cases = await crud.get_all_cases(db)  # Admins see ALL cases
+    """The user's own cases. Reviewers and admins get everyone's."""
+    if current_user.role in ("admin", "reviewer"):
+        cases = await crud.get_all_cases(db)
     else:
         cases = await crud.get_user_cases(db, current_user.id)
 
-    results = []
-    for c in cases:
-        evidence_count = len(c.evidence) if c.evidence else 0
-        results.append(CaseResponse(
-            case_id=c.uid,
-            name=c.name,
-            reference=c.reference,
-            description=c.description,
-            status=c.status,
-            priority=c.priority,
-            classification=c.classification,
-            evidence_count=evidence_count,
-            created_at=c.created_at,
-        ))
-    return results
+    return [_case_response(c) for c in cases]
 
 
 # ── Create case ────────────────────────────────────────────────────────
@@ -71,17 +78,8 @@ async def create_case(
         created_by=current_user.id,
     )
 
-    return CaseResponse(
-        case_id=case.uid,
-        name=case.name,
-        reference=case.reference,
-        description=case.description,
-        status=case.status,
-        priority=case.priority,
-        classification=case.classification,
-        evidence_count=0,
-        created_at=case.created_at,
-    )
+    await db.refresh(case, ["evidence", "creator"])
+    return _case_response(case)
 
 
 # ── Get case ───────────────────────────────────────────────────────────
@@ -100,19 +98,7 @@ async def get_case(
     if case.created_by != current_user.id and current_user.role not in ("admin", "reviewer"):
         raise HTTPException(403, "Access denied to this case")
 
-    evidence_count = len(case.evidence) if case.evidence else 0
-
-    return CaseResponse(
-        case_id=case.uid,
-        name=case.name,
-        reference=case.reference,
-        description=case.description,
-        status=case.status,
-        priority=case.priority,
-        classification=case.classification,
-        evidence_count=evidence_count,
-        created_at=case.created_at,
-    )
+    return _case_response(case)
 
 
 # ── Update case ────────────────────────────────────────────────────────
@@ -135,7 +121,12 @@ async def update_case(
     # Apply updates
     if req.name is not None:
         case.name = req.name
-    if req.status is not None:
+    if req.status is not None and req.status.value != case.status:
+        # The notes are the case's record, so they show who opened or closed it and when
+        label = lambda s: s.replace("_", " ")
+        await crud.add_case_note(
+            db, case.id, current_user.id, f"Status changed from {label(case.status)} to {label(req.status.value)}"
+        )
         case.status = req.status.value
     if req.priority is not None:
         case.priority = req.priority
@@ -144,19 +135,7 @@ async def update_case(
 
     await db.flush()
 
-    evidence_count = len(case.evidence) if case.evidence else 0
-
-    return CaseResponse(
-        case_id=case.uid,
-        name=case.name,
-        reference=case.reference,
-        description=case.description,
-        status=case.status,
-        priority=case.priority,
-        classification=case.classification,
-        evidence_count=evidence_count,
-        created_at=case.created_at,
-    )
+    return _case_response(case)
 
 
 # ── Add evidence to case ──────────────────────────────────────────────
@@ -187,6 +166,7 @@ async def add_evidence(
 
     if case.created_by != current_user.id and current_user.role != "admin":
         raise HTTPException(403, "Only the case creator or admin can add evidence")
+    _refuse_if_closed(case)
 
     analysis = await crud.get_analysis_by_uid(db, req.analysis_id)
     if not analysis:
@@ -222,6 +202,7 @@ async def list_evidence(
         AnalysisSummary(
             analysis_id=a.uid, evidence_id=a.evidence_id, filename=a.filename, media_type=a.media_type,
             status=a.status, overall_score=a.overall_score, verdict=a.verdict, created_at=a.created_at,
+            owner=a.user.email,
         )
         for a in await crud.get_case_analyses(db, case.id)
     ]
@@ -269,6 +250,7 @@ async def add_note(
 
     if case.created_by != current_user.id and current_user.role != "admin":
         raise HTTPException(403, "Only the case creator or admin can add notes")
+    _refuse_if_closed(case)
 
     note = await crud.add_case_note(db, case.id, current_user.id, req.content)
 
