@@ -60,11 +60,12 @@ Business rules
 ## Phase 4: Catches the fakes that matter
 Today: 75% of fakes caught, 77% of face swaps, 4% of real photos called fake (376 images). Before the
 face-swap detector: 37%, 3% and 3%. At WhatsApp quality: 63%, 73% and 1%.
-Videos: 73% of face swaps caught, 1 of 41 real videos called fake (82 videos not used to set the limits).
+Videos of people talking: 76% of face swaps caught, 2 of 41 real videos called fake.
 - [ ] A locked test set, never used for training: phone photos, recent generators, face swaps, real deepfake videos
 - [x] A face-swap detector trained only on photos whose terms allow commercial use
 - [x] Test it on swaps from a second tool, and on face-swap videos
-- [ ] Detect videos that are entirely AI-generated; the main detector is not reliable on videos
+- [x] Detect videos that are entirely AI-generated: 57% caught, 39% at WhatsApp quality, 2-3% of real videos wrongly called fake. Before: 8%, 1% and 0-3%
+- [ ] Check the AI-video detector on fresh videos, and train it on more varied real footage
 - [ ] Measure audio and lip-sync detection, which has never been done
 - [ ] CI fails if accuracy drops
 

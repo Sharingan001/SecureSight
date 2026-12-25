@@ -5,8 +5,8 @@ aggregates via calibrated weighted average, maps to verdict.
 
 The main AI model (see ai_ensemble.py) carries most of the weight because it was the
 only pipeline that clearly told fakes from real photos on images outside the training
-data. It rarely detects face swaps, so the face-swap detector (face_swap.py) is not averaged
-in: a suspicious face raises the final score on its own.
+data. It rarely detects face swaps and is unreliable on videos, so two more detectors are not averaged
+in: a suspicious face (face_swap.py) or video (ai_video.py) raises the final score on its own.
 Re-measure on held-out images before changing the constants.
 
 All model imports are wrapped in try/except so unavailable models are
@@ -31,13 +31,14 @@ logger = logging.getLogger(__name__)
 # threads each time, because PyTorch keeps helper threads for every thread that calls it.
 _pool = ThreadPoolExecutor(max_workers=8)
 
-# 15 total pipeline definitions. Not all run for every input:
+# 16 total pipeline definitions. Not all run for every input:
 # - Face-only pipelines skip when no face detected
 # - Video-only pipelines skip for images
 # - Xception skips when no trained weights available
 PIPELINE_WEIGHTS = {
     "ai_ensemble": 3.0,     # main AI model on the full image: about 90% of the average for a photo
     "face_swap": 0.0,       # not averaged: it raises the final score, see the end of run_all_pipelines
+    "ai_video": 0.0,        # videos only, and not averaged either
     "xception": 0.10,       # XceptionNet (face crops only)
     "frequency": 0.04,
     "temporal": 0.04,
@@ -54,7 +55,7 @@ PIPELINE_WEIGHTS = {
 }
 
 PIPELINE_TIERS = {
-    "ai_ensemble": 1, "face_swap": 1, "xception": 1, "audio": 1, "lipsync": 1,
+    "ai_ensemble": 1, "face_swap": 1, "ai_video": 1, "xception": 1, "audio": 1, "lipsync": 1,
     "ela": 2, "copy_move": 2, "jpeg_ghost": 2, "exif": 2,
     "eye_reflection": 3, "shadow": 3, "noise": 3,
     "frequency": 4, "biometric": 4, "temporal": 4,
@@ -66,18 +67,19 @@ def _sigmoid_calibrate(score: float, steepness: float = 10.0, midpoint: float = 
     return float(1.0 / (1.0 + np.exp(-steepness * (score - midpoint))))
 
 
-def _calibrate_main(score: float, is_video: bool = False) -> float:
+def _calibrate_main(score: float, is_video: bool = False, video_checked: bool = False) -> float:
     """Spread the main model's score over the verdict bands.
 
     About 95% of real photos score below 0.04 and 1-3% score above 0.5. One model alone must
     not reach the two extreme verdicts: over half of all fakes also score near 0 (so never
     AUTHENTIC), and a few real photos score near 1 (so never CONFIRMED_FAKE).
 
-    On videos it is far less reliable: 21% of 159 real clips scored above 0.5. There it can
-    make a file SUSPICIOUS, but never call it fake.
+    On videos it is far less reliable: 23% of 200 real clips of people talking scored above 0.5.
+    So the AI-video detector decides there. Only if that one could not run (not video_checked) can
+    this model make a video SUSPICIOUS, and it never calls one fake.
     """
     if is_video:
-        return float(np.interp(score, [0.0, 0.9, 1.0], [0.2, 0.3, 0.45]))
+        return float(np.interp(score, [0.0, 0.9, 1.0], [0.2, 0.3, 0.3 if video_checked else 0.45]))
     return float(np.interp(score, [0.0, 0.04, 0.5, 0.9], [0.2, 0.4, 0.7, 0.8]))
 
 
@@ -244,6 +246,10 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
 
     # Tier 4: Video-only pipelines
     if is_video:
+        fn = _safe_import("app.models.ai_video")
+        if fn and frames:
+            tasks.append(("ai_video", fn, frames))
+
         if has_faces:
             fn = _safe_import("app.models.temporal")
             if fn:
@@ -283,7 +289,7 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
         tier = PIPELINE_TIERS.get(name, 4)
 
         if name == "ai_ensemble":
-            calibrated = _calibrate_main(raw_score, is_video)
+            calibrated = _calibrate_main(raw_score, is_video, "ai_video" in results)
         elif name == "xception":
             calibrated = raw_score
         else:
@@ -303,11 +309,11 @@ def run_all_pipelines(preprocess: PreprocessResult, file_path: str) -> dict[str,
 
     # Final score (0-100)
     overall = min(max(weighted_sum / weight_total * 100.0, 0.0), 100.0)
-    # The main model calls face swaps real, so averaging would hide them. A suspicious face
-    # raises the score instead, but one model alone never reaches CONFIRMED_FAKE.
-    face_swap = results.get("face_swap", {}).get("score", 0.0)
-    if face_swap >= 0.35:
-        overall = max(overall, min(face_swap, 0.8) * 100.0)
+    # The main model calls face swaps and most AI-made videos real, so averaging would hide them. A
+    # suspicious face or video raises the score instead, but one model alone never reaches CONFIRMED_FAKE.
+    suspicion = max(results.get(name, {}).get("score", 0.0) for name in ("face_swap", "ai_video"))
+    if suspicion >= 0.35:
+        overall = max(overall, min(suspicion, 0.8) * 100.0)
     verdict = _map_verdict(overall)
 
     total_ms = int((time.perf_counter() - t0) * 1000)

@@ -332,7 +332,7 @@ function activateStep(name) {
 
 /* ═══ RESULTS ══════════════════════════════════════════════ */
 const DETECTORS = {
-    face_swap: 'Face-Swap Detector', efficientnet: 'EfficientNet-B4', xception: 'XceptionNet',
+    face_swap: 'Face-Swap Detector', ai_video: 'AI-Video Detector', efficientnet: 'EfficientNet-B4', xception: 'XceptionNet',
     audio: 'Audio Deepfake', lipsync: 'Lip-Sync Verify',
     ela: 'Error Level Analysis', copy_move: 'Copy-Move Detection',
     jpeg_ghost: 'JPEG Ghost', exif: 'EXIF Metadata',
@@ -384,7 +384,7 @@ function renderResults(data) {
     list.innerHTML = '';
 
     const icons = {
-        face_swap: '🎭', efficientnet: '🧠', xception: '🔍', audio: '🎵', lipsync: '👄',
+        face_swap: '🎭', ai_video: '🎞️', efficientnet: '🧠', xception: '🔍', audio: '🎵', lipsync: '👄',
         ela: '📊', copy_move: '📋', jpeg_ghost: '👻', exif: '📷',
         eye_reflection: '👁️', shadow: '💡', noise: '📡',
         frequency: '📈', biometric: '🧬', temporal: '🎬', ai_ensemble: '🤖',

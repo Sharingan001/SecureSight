@@ -18,9 +18,9 @@
 
 <br/>
 
-**Finds AI-generated images, face swaps and edited photos, and writes a PDF report with a chain of custody.**
+**Finds AI-generated images and videos, face swaps and edited photos, and writes a PDF report with a chain of custody.**
 
-> **Beta: do not rely on a result alone.** It misses about 1 in 4 fakes, may not call a fully AI-generated video fake, and has never been measured on audio. See [Accuracy](#-accuracy) and the [roadmap](ROADMAP.md).
+> **Beta: do not rely on a result alone.** It misses about 1 in 4 fake photos and 4 in 10 AI-generated videos, more after WhatsApp, and has never been measured on audio. See [Accuracy](#-accuracy) and the [roadmap](ROADMAP.md).
 
 [🚀 Quick start](#-quick-start) · [🎯 Accuracy](#-accuracy) · [🔬 How it works](#-how-it-works) · [⚙️ Settings](#️-settings) · [🔐 Roles](#-roles-and-security) · [📡 API](#-api) · [🛠️ Development](#️-development)
 
@@ -30,14 +30,14 @@
 
 ## ✨ What it does
 
-- **Checks photos and videos** with 11 detectors for a photo and up to 14 for a video, and gives one score from 0 to 100.
+- **Checks photos and videos** with 11 detectors for a photo and up to 15 for a video, and gives one score from 0 to 100.
 - **Shows its evidence:** the score of every detector, which ones could not run, the face that looked swapped, and maps of possible edits.
 - **Leaves the last word to a person:** an examiner signs their own conclusion with reasons, and it goes into the report next to the app's verdict.
 - **Writes a PDF report** with SHA-256 and SHA-512 hashes and a log of who handled the file and when.
 - **Organises the work:** cases with evidence, notes and a status, a searchable history, and several uploads at once.
 - **Manages people:** four roles, two-factor sign-in, and an admin screen for users.
 
-A photo takes about 3 seconds on a processor and about 1 second on an RTX 4050, once the models are loaded.
+A photo takes about 3 seconds on a processor and about 1 second on an RTX 4050, once the models are loaded. A short video takes about 7 seconds on that card. Without one, the AI-video detector alone takes about 30 seconds.
 
 SecureSight has not been certified against ISO 27037 or any other standard.
 
@@ -112,22 +112,34 @@ Measured with the whole app on 376 images that were not used for training (199 r
 
 Another 7% of the real photos were called SUSPICIOUS (4% at WhatsApp quality).
 
-**Videos:** short clips of one person talking, from [RTFS-10k](https://huggingface.co/datasets/kontur-ai/rtfs-10k), without sound.
+**AI-generated videos:** 101 videos from 12 current AI tools and 100 real ones, from the [WasItAI benchmark](https://huggingface.co/datasets/wasitaigeneratedcom/frontier-image-video-bench-2026-10). None was used for training.
+
+| | Original file | At WhatsApp quality |
+|---|---|---|
+| AI-generated videos, LIKELY_FAKE | 57% | 39% |
+| AI-generated videos, at least SUSPICIOUS | 68% | 50% |
+| **Real videos, wrongly LIKELY_FAKE** | **2%** | **3%** |
+| **Real videos, at least SUSPICIOUS** | **6%** | **5%** |
+
+These real videos, and 200 real clips of people talking, were also used to set the limits, and the AI videos to choose between three versions of the detector. Expect somewhat lower figures on your own files. Videos from Vidu, Hunyuan, Wan and MiniMax were mostly caught; Kling (2 of 12) and Grok (3 of 12) mostly not.
+
+**Face swaps in videos:** short clips of one person talking, from [RTFS-10k](https://huggingface.co/datasets/kontur-ai/rtfs-10k), without sound.
 
 | | LIKELY_FAKE or worse | At least SUSPICIOUS |
 |---|---|---|
-| Face swaps made with InSwapper (22) | 73% | 91% |
-| Face swaps made with UniFace (19) | 74% | 100% |
-| **Real videos, wrongly (41)** | **2%** | **20%** |
+| Face swaps made with InSwapper (22) | 73% | 82% |
+| Face swaps made with UniFace (19) | 79% | 95% |
+| **Real videos, wrongly (41)** | **5%** | **7%** |
 
-These 82 videos played no part in setting the limits. They are few, so the true figures can differ: 58–84% of swaps caught, and up to 13% of real videos called fake. On the 318 videos the limits were set on, it was 78% and 2%.
+These 82 videos played no part in setting the face-swap limits; the 41 real ones helped to set those of the AI-video detector. They are few, so the true figures can differ: 61–86% of swaps caught, and up to 16% of real videos called fake.
 
 **What this does not tell you**
 - Only a few swap tools were tested: InsightFace on photos, InSwapper and UniFace on videos. Others may be harder to catch.
-- Fully AI-generated videos, videos at WhatsApp quality, voices and lip-sync have never been measured.
+- Face-swap videos at WhatsApp quality, voices and lip-sync have never been measured.
+- The AI-video detector looks at 10 single frames, not at movement or sound. A short AI-made part in a real video can be missed.
 - A swap that is visible for only a small part of a video can be missed, because the score is an average.
 - If the app finds no face, it cannot check for a swap. That happened in 6 of the 60 swaps.
-- A low score is no proof that a photo is real.
+- A low score is no proof that a photo or video is real.
 
 ---
 
@@ -139,19 +151,21 @@ Upload  →  Hash and store  →  Find faces  →  Run the detectors  →  Score
 
 The website and API (FastAPI) put each upload in a queue (Redis). A Celery worker analyses it, PostgreSQL keeps the results, and MinIO keeps the files.
 
-### Two AI models decide most of the result
+### Three AI models decide most of the result
 
-**1. Main AI detector** looks at the whole image for signs of AI generation. It is the [haywoodsloan](https://huggingface.co/haywoodsloan/ai-image-detector-dev-deploy) model and carries about 90% of the average for a photo. For a video, 5 frames are scored and the middle score counts. It flagged about 1 in 5 real videos, so on a video it can lead to SUSPICIOUS at most. If this model cannot run, the analysis fails instead of giving a verdict.
+**1. Main AI detector** looks at the whole image for signs of AI generation. It is the [haywoodsloan](https://huggingface.co/haywoodsloan/ai-image-detector-dev-deploy) model and carries about 90% of the average for a photo. For a video, 5 frames are scored and the middle score counts. It wrongly flagged about 1 in 5 real videos of people talking, so on videos the AI-video detector decides instead. If this model cannot run, the analysis fails instead of giving a verdict.
 
-**2. Face-swap detector** looks at each face. It was trained for SecureSight. It is not averaged in: a suspicious face raises the final score on its own.
+**2. Face-swap detector** looks at each face. It checks up to 10 faces in a photo. For a video it averages 10 frames, with up to 5 faces each.
 
-| Face-swap score | Final verdict is at least |
-|-----------------|---------------------------|
+**3. AI-video detector** looks at 10 whole frames of a video for signs that all of it was AI-generated.
+
+The last two were trained for SecureSight. They are not averaged in: a suspicious face or video raises the final score on its own.
+
+| Score of detector 2 or 3 | Final verdict is at least |
+|--------------------------|---------------------------|
 | below 0.35 | no effect |
 | 0.35 – 0.60 | SUSPICIOUS |
 | above 0.60 | LIKELY_FAKE |
-
-It checks up to 10 faces in a photo. For a video it averages 10 frames, with up to 5 faces each.
 
 One model alone never gives AUTHENTIC or CONFIRMED_FAKE.
 
@@ -193,6 +207,17 @@ The main detector's weight is 3.00. Checks that cannot run are left out and list
 - **Retrained:** its LayerNorms and the last layer, 106,498 numbers in `backend/weights/face_swap_v1.safetensors`.
 - **Training data:** 39,804 real adult faces from [FairFace](https://huggingface.co/datasets/HuggingFaceM4/FairFace) (Kärkkäinen and Joo, CC BY 4.0), and fakes made by blending each face with a changed copy of itself. No deepfake dataset was used.
 - **Train it again:** see `backend/training/face_swap/train.py`.
+
+</details>
+
+<details>
+<summary><b>How the AI-video detector was trained</b></summary>
+
+- **Base:** the same Perception Encoder. Both detectors share it, so the second one needs no extra download and hardly any memory.
+- **Retrained:** its LayerNorms and the last layer, in `backend/weights/ai_video_v1.safetensors`.
+- **AI-made:** about 2,900 videos from some 30 tools, from [Rapidata](https://huggingface.co/Rapidata) (Apache 2.0).
+- **Real:** about 1,600 clips from [SA-V](https://ai.meta.com/datasets/segment-anything-video/) by Meta (CC BY 4.0), real scenes and photos from Rapidata, and 1,050 FairFace photos. The real scenes come from only 15 places, which is probably what limits it most.
+- Every picture was also used at messenger quality.
 
 </details>
 
@@ -297,6 +322,7 @@ The tests need no database, queue or model download. On every push to `main`, Gi
 MIT for the code. The models and training data keep their own terms:
 
 - Face-swap detector: built on Perception Encoder by Meta (Apache 2.0) and trained on FairFace by Kärkkäinen and Joo (CC BY 4.0).
+- AI-video detector: the same base, trained on videos from Rapidata (Apache 2.0), SA-V by Meta (CC BY 4.0) and FairFace (CC BY 4.0). The material was cut into frames, resized and compressed.
 - Main AI detector: [haywoodsloan/ai-image-detector-dev-deploy](https://huggingface.co/haywoodsloan/ai-image-detector-dev-deploy) (Apache 2.0).
 
 <div align="center">

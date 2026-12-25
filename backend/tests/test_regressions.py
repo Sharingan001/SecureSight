@@ -101,9 +101,19 @@ def test_main_model_alone_never_calls_a_video_fake(monkeypatch):
     assert _run_ensemble(monkeypatch, swap, "video")["verdict"] == "LIKELY_FAKE"
 
 
+def test_ai_video_detector_decides_about_videos(monkeypatch):
+    certain = {"ai_ensemble": {"score": 1.0, "details": {}}}
+    run = lambda main, score, kind="video": _run_ensemble(monkeypatch, {**main, "ai_video": {"score": score, "details": {}}}, kind)
+    assert run(certain, 0.1)["verdict"] == "LIKELY_AUTHENTIC"  # the main detector alone often flags people talking
+    assert run(MAIN_REAL, 0.35)["verdict"] == "SUSPICIOUS"
+    assert run(MAIN_REAL, 0.60)["verdict"] == run(MAIN_REAL, 0.95)["verdict"] == "LIKELY_FAKE"
+    assert "ai_video" not in [p["pipeline"] for p in run(MAIN_REAL, 0.95, "image")["pipeline_scores"]]
+    failed = _run_ensemble(monkeypatch, {**certain, "ai_video": {"score": 0.0, "details": {"error": "x"}}}, "video")
+    assert failed["verdict"] == "SUSPICIOUS" and failed["failed_pipelines"] == ["ai_video"]
+
+
 def test_face_swap_takes_the_worst_face_and_the_mean_over_a_video(monkeypatch):
     from app.models import face_swap
-    monkeypatch.setattr(face_swap, "_load_model", lambda: True)
     monkeypatch.setattr(face_swap, "_examine", lambda face: float(face[0, 0, 0]) - 10)
     crop = lambda raw, frame: FaceCrop(None, (0, 0, 1, 1), 1.0, frame, np.full((60, 60, 3), raw + 10, np.uint8))
 
@@ -116,6 +126,44 @@ def test_face_swap_takes_the_worst_face_and_the_mean_over_a_video(monkeypatch):
     assert one_odd_frame["score"] < 0.35 and one_odd_frame["details"]["frames_checked"] == 10
     swapped = video([1, 0] * 25)  # weaker than a suspicious photo, but steady
     assert swapped["score"] >= 0.60 and swapped["face"][0, 0, 0] == 11
+
+
+def test_ai_video_reads_three_squares_of_ten_spread_frames(monkeypatch):
+    from app.models import ai_video
+    seen = []
+    monkeypatch.setattr(ai_video, "examine", lambda name, squares: seen.append(squares) or float(squares[0][0, 0, 0]))
+    result = ai_video.predict([np.full((1080, 1920, 3), i, np.uint8) for i in range(46)])
+    assert [int(s[0][0, 0, 0]) for s in seen] == [0, 5, 10, 15, 20, 25, 30, 35, 40, 45]
+    assert result["details"] == {"raw": 22.5, "frames_checked": 10} and result["score"] == 0.95
+    ramp = np.linspace(0, 255, 800).astype(np.uint8)
+    wide = [int(s[0, 0, 0]) for s in ai_video._squares(np.repeat(np.tile(ramp, (450, 1))[..., None], 3, 2))]
+    tall = [int(s[0, 0, 0]) for s in ai_video._squares(np.repeat(np.tile(ramp[:, None], (1, 450))[..., None], 3, 2))]
+    assert wide == tall and wide[0] < wide[1] < wide[2]  # left to right, or top to bottom on a phone video
+    assert {s.shape for f in ((64, 64), (200, 2000)) for s in ai_video._squares(np.zeros((*f, 3), np.uint8))} == {(336, 336, 3)}
+
+
+def test_detectors_share_the_base_model_but_not_their_norms(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    timm = pytest.importorskip("timm")
+    from safetensors.torch import save_file
+    from app.models import perception
+
+    def base(*args, **kwargs):
+        body = torch.nn.Sequential(torch.nn.Linear(4, 4), torch.nn.LayerNorm(4))
+        body.num_features = 4
+        return body
+    monkeypatch.setattr(timm, "create_model", base)
+    monkeypatch.setattr(perception, "_WEIGHTS", tmp_path)
+    monkeypatch.setattr(perception, "_models", {})
+    monkeypatch.setattr(perception.settings, "DEVICE", "cpu")
+    for i, name in enumerate("ab"):
+        save_file({"head.weight": torch.full((2, 4), float(i)), "head.bias": torch.zeros(2),
+                   "body.1.weight": torch.full((4,), float(i)), "body.1.bias": torch.zeros(4)}, str(tmp_path / f"{name}.safetensors"))
+    (a, _), (b, _) = perception._load("a"), perception._load("b")
+    assert a[0].weight is b[0].weight
+    assert a[1].weight.tolist() == [0.0] * 4 and b[1].weight.tolist() == [1.0] * 4
+    with pytest.raises(FileNotFoundError):
+        perception._load("missing")
 
 
 def test_face_without_landmarks_is_reported_not_called_real():
