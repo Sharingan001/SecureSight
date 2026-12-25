@@ -35,14 +35,12 @@ New
 - [x] Delete an analysis from the results screen
 - [x] The results screen says which detectors could not run, and that a low score is no proof
 
-Redesigned
-- [x] One page per analysis with the evidence, the verdict and the reasons for it side by side; light, dark and phone
-- [x] Pages have their own address, so Back, refresh and links work. An upload carries on when the page is closed
-- [x] No fonts or scripts from other websites, so it also works on a closed network
+Business rules
 - [x] Reviewers can find everyone's work, and a closed case is locked
 - [x] The examiner signs their own conclusion next to the app's verdict, in the report and the chain of custody
 - [x] The PDF report shows the file's metadata and when it was received. Before, it always said there was no metadata
-- [ ] The PDF report explains the verdict like the results page does, and prints names and reasons in any script
+- [ ] The results page and the PDF report explain the verdict in plain words
+- [ ] The PDF report prints names and reasons in any script
 
 **Gate:** two or three real users finish an investigation, from upload to case, without help.
 

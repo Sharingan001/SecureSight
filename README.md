@@ -31,7 +31,7 @@
 ## ✨ What it does
 
 - **Checks photos and videos** with 11 detectors for a photo and up to 14 for a video, and gives one score from 0 to 100.
-- **Shows its evidence:** the reasons for the verdict in plain words, the score of every detector, which ones could not run, the face that looked swapped, and maps of possible edits.
+- **Shows its evidence:** the score of every detector, which ones could not run, the face that looked swapped, and maps of possible edits.
 - **Leaves the last word to a person:** an examiner signs their own conclusion with reasons, and it goes into the report next to the app's verdict.
 - **Writes a PDF report** with SHA-256 and SHA-512 hashes and a log of who handled the file and when.
 - **Organises the work:** cases with evidence, notes and a status, a searchable history, and several uploads at once.
