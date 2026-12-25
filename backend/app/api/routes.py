@@ -27,7 +27,7 @@ from app.deps import require_min_role, limiter
 from app.forensic.chain_of_custody import generate_evidence_id
 from app.schemas import (
     AnalysisResponse, AnalysisSummary, HealthResponse, HistoryResponse,
-    PipelineScore, AnalysisStatus, MediaType, Verdict,
+    ConclusionRequest, PipelineScore, AnalysisStatus, MediaType, Verdict,
 )
 from app.security import compute_file_hash, sanitize_filename
 from app.storage import evidence_object, heatmap_object, report_object, restore_if_missing
@@ -192,6 +192,10 @@ def _build_analysis_response(
         report_url=f"/api/v1/results/{analysis.uid}/report" if analysis.report_path else None,
         created_at=analysis.created_at,
         completed_at=analysis.completed_at,
+        conclusion=analysis.conclusion,
+        conclusion_note=analysis.conclusion_note,
+        concluded_by=analysis.concluded_by,
+        concluded_at=analysis.concluded_at,
         cached=cached,
     )
 
@@ -414,6 +418,98 @@ async def download_report(
                         filename=f"SecureSight_Report_{analysis_id}.pdf")
 
 
+# ── Examiner's conclusion (AUTHENTICATED — examiner+) ──────────────────
+
+@router.put("/results/{analysis_id}/conclusion", response_model=AnalysisResponse)
+async def sign_conclusion(
+    analysis_id: str,
+    req: ConclusionRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db, scope="function"),
+    current_user: User = Depends(require_min_role("examiner")),
+):
+    """Record what the examiner decided, and write it into the PDF report. Can be signed again;
+    the custody log keeps every version."""
+    analysis = await crud.get_analysis_by_uid(db, analysis_id)
+    if not analysis:
+        raise HTTPException(404, "Analysis not found")
+    if analysis.user_id != current_user.id and current_user.role != "admin":
+        raise HTTPException(403, "Only the person who uploaded this file, or an admin, can sign a conclusion")
+    if closed := await crud.closed_case_with(db, analysis.id):
+        raise HTTPException(409, f"This is evidence in the closed case '{closed.name}'. Reopen the case first.")
+    await db.refresh(analysis, with_for_update=True)  # two people signing at once: one after the other
+    if analysis.status != "completed":
+        raise HTTPException(409, "There is no finished analysis to sign")
+
+    replaces = f" Replaces: {analysis.conclusion.lower()}, signed by {analysis.concluded_by}." if analysis.conclusion else ""
+    analysis.conclusion = req.conclusion.value
+    analysis.conclusion_note = req.note
+    analysis.concluded_by = current_user.email
+    analysis.concluded_at = datetime.now(timezone.utc)
+    await crud.add_custody_log(
+        db, analysis.id,
+        action="conclusion_signed",
+        actor=current_user.email,
+        ip_address=request.client.host if request.client else "unknown",
+        details=f"Examiner's conclusion: {req.conclusion.value.lower()}. Reasons: {req.note}{replaces}",
+        file_hash=analysis.sha256,
+    )
+
+    # The report is written before the database is saved: if it fails, nothing counts as signed
+    pipe_results = await crud.get_pipeline_results(db, analysis.id)
+    heatmaps = await crud.get_heatmaps(db, analysis.id)
+    logs = await crud.get_custody_logs(db, analysis.id)
+    await asyncio.to_thread(_write_signed_report, analysis, pipe_results, heatmaps, logs, current_user.full_name)
+    await db.commit()
+
+    from app.storage import store_if_available, upload_report
+    await asyncio.to_thread(store_if_available, upload_report, analysis.uid, analysis.report_path)
+    return _build_analysis_response(analysis, pipe_results, heatmaps)
+
+
+def _write_signed_report(analysis, pipe_results: list, heatmaps: list, logs: list, full_name: str) -> None:
+    from app.pipeline.report import generate_report
+
+    for h in heatmaps:
+        if not restore_if_missing(h.storage_path, heatmap_object(analysis.uid, h.storage_path, h.heatmap_type)):
+            raise HTTPException(503, "The evidence pictures are not available, so the report cannot be written. Try again later.")
+
+    name = full_name.encode("cp1252", "ignore").decode("cp1252").strip()
+    path = Path(analysis.report_path or settings.OUTPUT_DIR / analysis.uid / "report.pdf")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    draft = path.with_suffix(".new.pdf")
+    generate_report(
+        output_path=str(draft),
+        analysis_id=analysis.uid,
+        evidence_id=analysis.evidence_id,
+        filename=analysis.filename,
+        sha256=analysis.sha256,
+        sha512=analysis.sha512,
+        overall_score=analysis.overall_score,
+        verdict=analysis.verdict,
+        pipeline_scores=[
+            {"pipeline": p.pipeline, "tier": p.tier, "score": p.score, "confidence": p.confidence,
+             "execution_ms": p.execution_ms, "details": p.details or {}}
+            for p in pipe_results
+        ],
+        exif_data=analysis.exif_data,
+        custody_log=[
+            {"timestamp": str(l.timestamp), "action": l.action, "actor": l.actor, "file_hash": l.file_hash} for l in logs
+        ],
+        heatmap_paths=[h.storage_path for h in heatmaps],
+        failed_pipelines=analysis.failed_pipelines,
+        received_at=analysis.created_at,
+        conclusion={
+            "label": analysis.conclusion.capitalize(),
+            "note": analysis.conclusion_note,
+            "signed_by": f"{name} ({analysis.concluded_by})" if name else analysis.concluded_by,
+            "signed_at": analysis.concluded_at,
+        },
+    )
+    draft.replace(path)  # never leaves a half-written report behind
+    analysis.report_path = str(path)
+
+
 # ── Task progress (AUTHENTICATED — viewer+) ────────────────────────────
 
 @router.get("/results/{analysis_id}/progress")
@@ -603,7 +699,7 @@ async def get_history(
                 analysis_id=a.uid, evidence_id=a.evidence_id, filename=a.filename,
                 media_type=a.media_type, status=a.status,
                 overall_score=a.overall_score, verdict=a.verdict,
-                created_at=a.created_at, owner=a.user.email,
+                created_at=a.created_at, owner=a.user.email, conclusion=a.conclusion,
             )
             for a in items
         ],

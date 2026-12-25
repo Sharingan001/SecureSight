@@ -206,6 +206,8 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
                     storage_path=v["path"],
                 ))
 
+            exif_data = ensemble_result["results_raw"].get("exif", {}).get("exif_data")
+
             # Generate PDF report
             from app.pipeline.report import generate_report
             report_dir = settings.OUTPUT_DIR / analysis.uid
@@ -242,6 +244,8 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
                 custody_log=custody_dicts,
                 heatmap_paths=[v["path"] for v in visuals],
                 failed_pipelines=ensemble_result["failed_pipelines"],
+                exif_data=exif_data,
+                received_at=analysis.created_at,
             )
 
             # Persist report + heatmaps to MinIO
@@ -249,12 +253,6 @@ def run_analysis_task(self, analysis_id: int, file_path: str, media_type: str):
             store_if_available(minio_upload_report, analysis.uid, report_path)
             for v in visuals:
                 store_if_available(upload_heatmap, analysis.uid, v["path"], v["type"])
-
-            # Get EXIF data
-            exif_data = None
-            exif_result = ensemble_result["results_raw"].get("exif", {})
-            if "exif_data" in exif_result:
-                exif_data = exif_result["exif_data"]
 
             # The user may have deleted this analysis while it was running
             db.refresh(analysis, ["status"], with_for_update=True)

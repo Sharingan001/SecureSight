@@ -135,6 +135,11 @@ class Analysis(Base):
     failed_pipelines: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)  # NULL: not recorded
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # What the examiner signed. Earlier versions stay in the custody log
+    conclusion: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)  # AUTHENTIC / FAKE / INCONCLUSIVE
+    conclusion_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    concluded_by: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)  # email, as in the custody log
+    concluded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     user: Mapped["User"] = relationship(back_populates="analyses")
     pipeline_results: Mapped[list["PipelineResult"]] = relationship(

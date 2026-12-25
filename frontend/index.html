@@ -101,7 +101,30 @@
                         <div class="viewer" id="viewer"></div>
                         <p class="hint" id="viewHint"></p>
                     </div>
-                    <div class="finding" id="finding" aria-live="polite"></div>
+                    <div class="side">
+                        <div class="finding" id="finding" aria-live="polite"></div>
+                        <section class="conclusion" id="conclusion" hidden>
+                            <h2>Examiner's conclusion</h2>
+                            <div id="signed" hidden>
+                                <p class="decided" id="signedLabel"></p>
+                                <p class="hint" id="signedBy"></p>
+                                <p class="reasons" id="signedNote"></p>
+                                <button class="btn" id="signAgain">Change</button>
+                            </div>
+                            <p class="muted" id="unsigned">Nobody has signed a conclusion yet.</p>
+                            <form id="signForm" class="stack" hidden>
+                                <fieldset class="choices">
+                                    <legend class="sr-only">Your conclusion</legend>
+                                    <label><input type="radio" name="conclusion" value="AUTHENTIC" required>Authentic</label>
+                                    <label><input type="radio" name="conclusion" value="FAKE">Fake</label>
+                                    <label><input type="radio" name="conclusion" value="INCONCLUSIVE">Inconclusive</label>
+                                </fieldset>
+                                <label>Your reasons<textarea class="field" name="note" rows="3" required maxlength="4000"></textarea></label>
+                                <p class="hint">The app's verdict is only advice. Your conclusion, name and the time go into the report and the chain of custody.</p>
+                                <button class="btn primary">Sign conclusion</button>
+                            </form>
+                        </section>
+                    </div>
                 </div>
 
                 <div class="split">

@@ -202,7 +202,7 @@ async def list_evidence(
         AnalysisSummary(
             analysis_id=a.uid, evidence_id=a.evidence_id, filename=a.filename, media_type=a.media_type,
             status=a.status, overall_score=a.overall_score, verdict=a.verdict, created_at=a.created_at,
-            owner=a.user.email,
+            owner=a.user.email, conclusion=a.conclusion,
         )
         for a in await crud.get_case_analyses(db, case.id)
     ]

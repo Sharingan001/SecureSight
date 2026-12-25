@@ -6,7 +6,7 @@ from datetime import datetime
 from enum import Enum
 from typing import Annotated, Any, Optional
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 
 # ── Enums ──────────────────────────────────────────────────────────────
@@ -17,6 +17,13 @@ class Verdict(str, Enum):
     SUSPICIOUS = "SUSPICIOUS"
     LIKELY_FAKE = "LIKELY_FAKE"
     CONFIRMED_FAKE = "CONFIRMED_FAKE"
+
+
+class Conclusion(str, Enum):
+    """What a person decided, as opposed to the app's Verdict."""
+    AUTHENTIC = "AUTHENTIC"
+    FAKE = "FAKE"
+    INCONCLUSIVE = "INCONCLUSIVE"
 
 
 class MediaType(str, Enum):
@@ -113,6 +120,10 @@ class AnalysisResponse(BaseModel):
     report_url: str | None = None
     created_at: datetime
     completed_at: datetime | None = None
+    conclusion: Conclusion | None = None  # signed by an examiner
+    conclusion_note: str | None = None
+    concluded_by: str | None = None
+    concluded_at: datetime | None = None
     cached: bool = False  # True when result was returned from existing analysis (dedup)
 
 
@@ -124,8 +135,26 @@ class AnalysisSummary(BaseModel):
     status: str
     overall_score: float | None = None
     verdict: str | None = None
+    conclusion: str | None = None
     created_at: datetime
     owner: str = ""  # email of the person who uploaded it
+
+
+def _printable(v: str) -> str:
+    # shortcut: the PDF's built-in font has only Western European letters. Bundle a Unicode font
+    # when examiners need to write in another script
+    try:
+        v.encode("cp1252")
+    except UnicodeEncodeError as e:
+        raise ValueError(f"The PDF report cannot print '{v[e.start]}'. Please write the reasons in Latin letters")
+    return v
+
+
+class ConclusionRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    conclusion: Conclusion
+    note: Annotated[str, Field(min_length=1, max_length=4000), AfterValidator(_printable)]
 
 
 class HistoryResponse(BaseModel):

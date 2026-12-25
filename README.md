@@ -32,6 +32,7 @@
 
 - **Checks photos and videos** with 11 detectors for a photo and up to 14 for a video, and gives one score from 0 to 100.
 - **Shows its evidence:** the reasons for the verdict in plain words, the score of every detector, which ones could not run, the face that looked swapped, and maps of possible edits.
+- **Leaves the last word to a person:** an examiner signs their own conclusion with reasons, and it goes into the report next to the app's verdict.
 - **Writes a PDF report** with SHA-256 and SHA-512 hashes and a log of who handled the file and when.
 - **Organises the work:** cases with evidence, notes and a status, a searchable history, and several uploads at once.
 - **Manages people:** four roles, two-factor sign-in, and an admin screen for users.
@@ -225,6 +226,8 @@ Set these in `.env`. [`.env.example`](.env.example) explains all of them.
 
 A closed case is locked: nothing can be added to it, and its evidence cannot be deleted, until it is reopened. The notes show who closed or reopened it.
 
+An examiner can sign a conclusion (authentic, fake or inconclusive) for a finished analysis, and change it later. The chain of custody keeps every version. This records who decided what in SecureSight; it is not a certified electronic signature. Reasons must be in Latin letters, because the PDF cannot print other scripts yet.
+
 People who register themselves become an `examiner`. Admins add people and change roles under **Users**.
 
 - Two-factor sign-in with an authenticator app, under **Your account**.
@@ -252,6 +255,7 @@ Sign in with `Authorization: Bearer <token>`, or make a key at `/auth/api-key` a
 | `GET` | `/results/{id}/progress` | How far the analysis is | |
 | `GET` | `/results/{id}` | The result | |
 | `GET` | `/results/{id}/report` | The PDF report | |
+| `PUT` | `/results/{id}/conclusion` | Sign the examiner's conclusion | |
 | `GET` | `/results/{id}/custody` | The chain of custody | |
 | `DELETE` | `/results/{id}` | Delete an analysis | |
 | `GET` | `/history` | Search your analyses | 60/min |

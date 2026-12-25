@@ -40,7 +40,9 @@ Redesigned
 - [x] Pages have their own address, so Back, refresh and links work. An upload carries on when the page is closed
 - [x] No fonts or scripts from other websites, so it also works on a closed network
 - [x] Reviewers can find everyone's work, and a closed case is locked
-- [ ] The examiner records their own conclusion next to the app's verdict, and signs it off in the report
+- [x] The examiner signs their own conclusion next to the app's verdict, in the report and the chain of custody
+- [x] The PDF report shows the file's metadata and when it was received. Before, it always said there was no metadata
+- [ ] The PDF report explains the verdict like the results page does, and prints names and reasons in any script
 
 **Gate:** two or three real users finish an investigation, from upload to case, without help.
 

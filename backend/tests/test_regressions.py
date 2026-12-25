@@ -722,3 +722,77 @@ def test_closed_case_cannot_change_until_reopened(client):
     assert client.delete(f"/api/v1/results/{held}").status_code == 200
     assert [n["content"] for n in client.get(f"{case}/notes").json()] == [
         "Status changed from open to closed", "Status changed from closed to in progress", "more"]
+
+def _finish(uid, tmp, **columns):
+    """What the worker leaves behind for a finished analysis."""
+    from app.db.models import Analysis
+    with tasks.SyncSession() as db:
+        row = db.query(Analysis).filter_by(uid=uid).one()
+        row.status, row.overall_score, row.verdict = "completed", 70.0, "LIKELY_FAKE"
+        row.report_path = str(tmp / uid / "report.pdf")
+        for name, value in columns.items():
+            setattr(row, name, value)
+        db.commit()
+
+
+def test_examiner_signs_a_conclusion_into_the_report(client, admin, tmp_path, monkeypatch):
+    from app.pipeline import report
+    uid = _upload(client).json()["analysis_id"]
+    url = f"/api/v1/results/{uid}/conclusion"
+    fake = {"conclusion": "FAKE", "note": "The left ear is <b>doubled</b>."}
+    assert client.put(url, json=fake).status_code == 409  # not finished yet
+
+    _finish(uid, tmp_path, exif_data={"Image Make": "Canon"})
+    for bad in ({"conclusion": "FAKE", "note": "  "}, {"conclusion": "MAYBE", "note": "x"}, {"conclusion": "FAKE", "note": "\u0928\u0915\u0932\u0940"}):
+        assert client.put(url, json=bad).status_code == 422
+    assert client.put(url, json=fake, headers=_new_user(client)).status_code == 403
+
+    seen, real = [], report.Paragraph
+    monkeypatch.setattr(report, "Paragraph", lambda text, *a, **k: seen.append(text) or real(text, *a, **k))
+    signed = client.put(url, json=fake).json()
+    me = _email(client)
+    assert (signed["conclusion"], signed["concluded_by"], signed["verdict"]) == ("FAKE", me, "LIKELY_FAKE")
+    text = " ".join(seen)
+    assert me in text and "&lt;b&gt;doubled&lt;/b&gt;" in text and "Canon" in text and "Not signed" not in text
+    assert client.get(f"/api/v1/results/{uid}/report").content.startswith(b"%PDF")
+
+    client.put(url, json={"conclusion": "INCONCLUSIVE", "note": "Second look."}, headers=admin)
+    details = [e["details"] for e in client.get(f"/api/v1/results/{uid}/custody").json() if e["action"] == "conclusion_signed"]
+    assert "doubled" in details[0] and f"Replaces: fake, signed by {me}" in details[1]
+    assert client.get("/api/v1/history").json()["analyses"][0]["conclusion"] == "INCONCLUSIVE"
+
+
+def test_nothing_is_signed_when_the_report_fails_or_the_case_is_closed(client, tmp_path, monkeypatch):
+    uid = _upload(client).json()["analysis_id"]
+    _finish(uid, tmp_path)
+    url, body = f"/api/v1/results/{uid}/conclusion", {"conclusion": "FAKE", "note": "x"}
+    unchanged = lambda: client.get(f"/api/v1/results/{uid}").json()["conclusion"] is None
+
+    def broken(**kwargs):
+        raise OSError("disk full")
+    with monkeypatch.context() as m:
+        m.setattr("app.pipeline.report.generate_report", broken)
+        browser = TestClient(client.app, raise_server_exceptions=False, headers=dict(client.headers))
+        assert browser.put(url, json=body).status_code == 500 and unchanged()
+
+    case = f"/api/v1/cases/{client.post('/api/v1/cases', json={'name': 'Case'}).json()['case_id']}"
+    client.post(f"{case}/evidence", json={"analysis_id": uid})
+    client.put(case, json={"status": "closed"})
+    assert client.put(url, json=body).status_code == 409 and unchanged()
+
+
+def test_worker_puts_the_metadata_and_time_received_in_the_report(client, monkeypatch):
+    from app.db.models import Analysis
+    uid = _upload(client).json()["analysis_id"]
+    with tasks.SyncSession() as db:
+        row = db.query(Analysis).filter_by(uid=uid).one()
+        pk, path, received = row.id, row.storage_path, row.created_at
+    monkeypatch.setattr("app.pipeline.ensemble.run_all_pipelines", lambda *a: {
+        "overall_score": 1.0, "verdict": "AUTHENTIC", "pipeline_scores": [], "failed_pipelines": [],
+        "results_raw": {"exif": {"exif_data": {"Image Make": "Canon"}}}})
+    monkeypatch.setattr("app.pipeline.preprocessor.preprocess", lambda *a: PreprocessResult())
+    monkeypatch.setattr(tasks.run_analysis_task, "update_state", lambda **k: None)
+    given = {}
+    monkeypatch.setattr("app.pipeline.report.generate_report", lambda **k: given.update(k))
+    assert tasks.run_analysis_task.run(pk, path, "image")["status"] == "completed"
+    assert given["exif_data"] == {"Image Make": "Canon"} and given["received_at"] == received

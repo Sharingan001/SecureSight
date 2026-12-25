@@ -61,7 +61,9 @@ function notify(text, isError = false) {
     const close = el('button', { className: 'btn quiet', textContent: 'Close', onclick: () => box.remove() });
     const box = el('div', { className: `notice${isError ? ' error' : ''}`, role: isError ? 'alert' : 'status' }, el('p', { textContent: text }), close);
     $('notices').append(box);
-    if (!isError) setTimeout(() => box.remove(), 8000);
+    if (isError) return;
+    document.querySelectorAll('.notice.error').forEach(old => old.remove());  // it worked now
+    setTimeout(() => box.remove(), 8000);
 }
 
 /** Run an action and show what went wrong, if anything did. */
@@ -156,7 +158,7 @@ function verdictMark(a) {
 
 const analysisHead = owner => headRow(['File'], ['Verdict'], ['Score', 'num'], ...(owner ? [['Uploaded by', 'opt']] : []), ['Added', 'opt']);
 const analysisRow = owner => a => openRow(`#/analysis/${a.analysis_id}`, a.filename, `${a.evidence_id} · ${a.media_type}`,
-    el('td', {}, verdictMark(a)),
+    el('td', {}, verdictMark(a), ...(a.conclusion ? [el('span', { className: 'sub', textContent: `Signed: ${words(a.conclusion).toLowerCase()}` })] : [])),
     cell(a.overall_score == null ? '' : Math.round(a.overall_score), 'num'),
     ...(owner ? [cell(a.owner, 'opt')] : []),
     cell(when(a.created_at), 'when opt'));
@@ -236,8 +238,8 @@ async function upload(fileList) {
     $('fileInput').value = '';  // so the same file can be chosen again
     $('drop').classList.remove('busy');
     $('dropText').textContent = DROP_TEXT;
-    if (problems.length) notify(`Not uploaded\n${problems.join('\n')}`, true);
     if (last?.cached) notify(`${files.length > 1 ? 'Some of these files were' : 'This file was'} uploaded before, so you see the earlier result.`);
+    if (problems.length) notify(`Not uploaded\n${problems.join('\n')}`, true);
     if (files.length === 1 && last && !$('v-list').hidden) location.hash = `#/analysis/${last.analysis_id}`;
 }
 
@@ -278,6 +280,7 @@ const STAGES = {
 const ACTIONS = {
     evidence_intake: 'File received', analysis_start: 'Analysis started', analysis_complete: 'Analysis finished',
     analysis_failed: 'Analysis failed', analysis_deleted: 'Analysis deleted', duplicate_submission: 'Same file uploaded again',
+    conclusion_signed: 'Conclusion signed',
 };
 
 let blobUrls = [];
@@ -357,8 +360,10 @@ async function openAnalysis(id, stillOpen) {
     }
     loadCustody(id, stillOpen, data);
     if (data.status === 'failed') $('finding').replaceChildren();  // loadCustody fills in the cause
+    $('conclusion').hidden = !done;
     if (done) {
         showFinding(data);
+        showConclusion(data, !data.conclusion && canEdit());
         fillCasePicker(stillOpen);
     } else if (data.status !== 'failed') {
         $('finding').className = 'finding';
@@ -368,6 +373,38 @@ async function openAnalysis(id, stillOpen) {
         watchProgress(id, stillOpen, label, bar);
     }
 }
+
+/** What the examiner signed, or the form to do so. */
+function showConclusion(data, editing) {
+    $('signed').hidden = editing || !data.conclusion;
+    $('unsigned').hidden = editing || Boolean(data.conclusion);
+    $('signForm').hidden = !editing;
+    $('signAgain').hidden = !canEdit();
+    const form = $('signForm').elements;
+    form.conclusion.value = data.conclusion || '';
+    form.note.value = data.conclusion_note || '';
+    if (!data.conclusion) return;
+    $('signedLabel').textContent = words(data.conclusion);
+    $('signedBy').textContent = `Signed by ${data.concluded_by}, ${whenExactly(data.concluded_at)}`;
+    $('signedNote').textContent = data.conclusion_note;
+}
+
+$('signAgain').addEventListener('click', () => {
+    showConclusion(current, true);
+    $('signForm').elements.note.focus();
+});
+
+$('signForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const button = e.submitter;
+    button.disabled = true;  // the report is written again, which takes a moment
+    await attempt('Not signed', async () => {
+        await api(`/results/${current.analysis_id}/conclusion`, 'PUT', Object.fromEntries(new FormData(e.target)));
+        notify('Signed. The report now shows your conclusion.');
+        await route();
+    });
+    button.disabled = false;
+});
 
 function watchProgress(id, stillOpen, label, bar) {
     pageTimer = setTimeout(async () => {

@@ -39,6 +39,10 @@ from reportlab.platypus import (
     PageBreak, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle,
 )
 
+from app.config import settings
+
+SOFTWARE = f"SecureSight {settings.APP_VERSION}"
+
 
 # ── Theme Colors ─────────────────────────────────────────────────────
 NAVY        = colors.HexColor("#0f172a")
@@ -269,6 +273,25 @@ def _section_header(title: str, S: dict) -> list:
     ]
 
 
+def _conclusion_box(conclusion: dict | None, S: dict) -> Table:
+    """The examiner's conclusion in one line, or a plain statement that there is none."""
+    if conclusion:
+        text = (f"<font size=13><b>{escape(conclusion['label'])}</b></font><br/>Signed by {escape(conclusion['signed_by'])}, "
+                f"{conclusion['signed_at'].strftime('%d %B %Y, %H:%M UTC')}")
+    else:
+        text = "<b>Not signed.</b> This report holds the automated result only."
+    box = Table([[Paragraph("<font size=8 color='#64748b'><b>EXAMINER'S CONCLUSION</b></font>", S["body"]),
+                  Paragraph(text, S["body"])]], colWidths=[55 * mm, 115 * mm])
+    box.setStyle(TableStyle([
+        ("BOX", (0, 0), (-1, -1), 1.5, NAVY if conclusion else BORDER),
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 9),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
+        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+    ]))
+    return box
+
+
 # ── Main Generator ────────────────────────────────────────────────────
 def generate_report(
     output_path: str,
@@ -283,17 +306,22 @@ def generate_report(
     exif_data: dict[str, Any] | None = None,
     custody_log: list[dict[str, Any]] | None = None,
     heatmap_paths: list[str] | None = None,
-    examiner_name: str = "SecureSight Automated Forensic Examiner",
     failed_pipelines: list[str] | None = None,
+    received_at: datetime | None = None,
+    conclusion: dict[str, Any] | None = None,
 ) -> str:
-    """Generate the PDF forensic report."""
+    """Generate the PDF forensic report.
+
+    conclusion: what the examiner signed, as label, note, signed_by and signed_at. None while nobody has.
+    """
+    examiner_name = conclusion["signed_by"] if conclusion else "Not signed: automated result only"
 
     doc = SimpleDocTemplate(
         output_path, pagesize=A4,
         leftMargin=20 * mm, rightMargin=20 * mm,
         topMargin=25 * mm, bottomMargin=20 * mm,
         title=f"Forensic Report — {evidence_id}",
-        author="SecureSight v2.0",
+        author=SOFTWARE,
         subject="Digital Media Forensic Examination",
         keywords="deepfake, forensics, digital evidence, AI detection",
     )
@@ -357,7 +385,7 @@ def generate_report(
         ["Classification",      "CONFIDENTIAL"],
         ["Examiner",            examiner_name],
         ["Examination Method",  "Automated Multi-Pipeline AI & Forensic Analysis"],
-        ["Software Version",    "SecureSight v2.0"],
+        ["Software Version",    SOFTWARE],
         ["Guidance Used",       "ISO/IEC 27037:2012 / 27041:2015 / 27042:2015"],
     ]
     cover_table = Table(cover_data, colWidths=[55 * mm, 115 * mm])
@@ -410,6 +438,8 @@ def generate_report(
         ("RIGHTPADDING",   (0, 0), (-1, -1), 10),
     ]))
     elements.append(verdict_cover)
+    elements.append(Spacer(1, 4 * mm))
+    elements.append(_conclusion_box(conclusion, S))
     elements.append(PageBreak())
 
 
@@ -618,7 +648,7 @@ def generate_report(
         ["Filename",         filename],
         ["Evidence ID",      evidence_id],
         ["Analysis Ref.",    f"SR-{analysis_id[:8].upper()}"],
-        ["Intake Timestamp", now.strftime("%Y-%m-%d %H:%M:%S UTC")],
+        ["Received", received_at.strftime("%Y-%m-%d %H:%M:%S UTC") if received_at else "—"],
     ]
     ev_data.append(["SHA-256 Hash",
         Paragraph(f'<font face="Courier" size=7>{sha256}</font>', S["body"])])
@@ -648,7 +678,7 @@ def generate_report(
 
     if custody_log:
         coc_data = [["#", "Timestamp (UTC)", "Action", "Actor", "Hash (first 16 chars)"]]
-        for i, entry in enumerate(custody_log[:25], 1):
+        for i, entry in enumerate(custody_log, 1):
             h = entry.get("file_hash", "")
             hash_display = f"{h[:16]}…" if len(h) > 16 else (h or "—")
             coc_data.append([
@@ -810,18 +840,15 @@ def generate_report(
 
         exif_rows = [["Metadata Tag", "Value"]]
         for key, val in list(exif_data.items())[:35]:
-            val_str = str(val)[:90]
-            exif_rows.append([str(key), val_str])
+            exif_rows.append([Paragraph(escape(str(key)), S["small"]), Paragraph(escape(str(val)[:300]), S["small"])])
 
         exif_table = Table(exif_rows, colWidths=[65 * mm, 105 * mm])
         exif_table.setStyle(_table_style())
         elements.append(KeepTogether([exif_table]))
     else:
         elements.append(Paragraph(
-            "No EXIF metadata was found in the submitted file. The absence of metadata "
-            "may indicate that the image has been processed, stripped, or generated by "
-            "a software tool that does not embed camera-originated EXIF data — a common "
-            "characteristic of AI-generated media.",
+            "No EXIF metadata was found in the submitted file. Messengers and websites usually "
+            "remove it, so its absence proves nothing by itself.",
             S["body"],
         ))
 
@@ -886,6 +913,12 @@ def generate_report(
         f'<font color="{v_hex}"><b>{verdict_label}</b></font>.',
         S["body"],
     ))
+    elements.append(Spacer(1, 12))
+
+    elements.append(_conclusion_box(conclusion, S))
+    if conclusion:
+        elements.append(Spacer(1, 6))
+        elements.append(Paragraph("<b>Reasons:</b> " + escape(conclusion["note"]).replace("\n", "<br/>"), S["body"]))
     elements.append(Spacer(1, 12))
 
     elements.append(Paragraph("<b>Limitations of This Report:</b>", S["h2"]))
@@ -954,7 +987,7 @@ def generate_report(
         ["Time:",            now.strftime("%H:%M:%S UTC")],
         ["Report Ref.:",     f"SR-{analysis_id[:8].upper()}"],
         ["Evidence ID:",     evidence_id],
-        ["Software:",        "SecureSight v2.0 — Forensic AI Detection Platform"],
+        ["Software:",        SOFTWARE],
     ]
     sig_table = Table(sig_data, colWidths=[42 * mm, 128 * mm])
     sig_table.setStyle(TableStyle([
